@@ -39,6 +39,12 @@ traces/
 reports/*
 !reports/.gitkeep
 !reports/*.md
+!reports/*.html
+!reports/*.png
+!reports/figures/
+!reports/figures/*.png
+!reports/blog_images/
+!reports/blog_images/*.png
 .DS_Store
 .vscode/
 .idea/
