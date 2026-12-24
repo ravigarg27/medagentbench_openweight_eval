@@ -2,7 +2,7 @@
 
 Independent evaluation harness and experiment scaffolding for benchmarking late-2026 open-weights language models—both frontier generalists and compact, hospital-deployable medical models—across agentic EHR workflows and clinician-grade medical reasoning.
 
-> **Current status:** Phase 0 setup & `HealthBench Professional` runner/adapter implemented (`smoke-test`, `convert-healthbench`, `export-traces`, offline trace viewer, and unit tests). `MedAgentBench` and `PhysicianBench` runners await Docker/OrbStack FHIR container setup.
+> **Current status:** Phase 0 setup + **MedAgentBench** (verbatim runner + deterministic `refsol.py` grader + CLI `smoke-test`/`run`/`grade`) and **HealthBench Professional** (runner + schema/Batch API adapter) implemented. Execution is structured **MedAgentBench-first** (zero LLM judge) -> HealthBench Professional -> PhysicianBench.
 
 ## Key Documents
 
@@ -28,14 +28,15 @@ healthcare_ai_eval/
 │   ├── docker-compose.fhir.yml               # Starter HAPI FHIR Compose template
 │   └── README.md                             # Local serving & container checklist
 ├── src/healthcare_ai_eval/
-│   ├── cli.py                                # `hc-eval` entrypoint (`status`, `smoke-test`, `convert-healthbench`, `export-traces` + stubs)
+│   ├── cli.py                                # `hc-eval` entrypoint (`status`, `smoke-test`, `run`, `grade`, `convert-healthbench`, `export-traces`)
+│   ├── llm_client.py                         # Shared OpenAI-compatible routing, ZDR payload, retry, reasoning & cost helpers
 │   ├── healthbench_adapter.py                # HF -> simple-evals converter & OpenAI Batch API exporter
 │   ├── schemas.py                            # Trajectory, grading & audit dataclasses + `trace_id` & JSONL I/O
 │   ├── tracing.py                            # Local trace sinks, DUA privacy guard & offline HTML viewer
 │   ├── taxonomy.py                           # Phase 4 failure categories & validation
 │   ├── metrics.py                            # Wilson CI, pass^k, McNemar, kappa, Spearman, cost
-│   ├── runners/                              # Benchmark runner interface & adapters
-│   └── graders/                              # Decoupled grader interface
+│   ├── runners/                              # `MedAgentBenchRunner`, `HealthBenchRunner`, `PhysicianBenchRunner` (stub)
+│   └── graders/                              # `MedAgentBenchGrader` (`refsol.py` deterministic) & base grader interface
 ├── audits/
 │   └── failure_audit_template.csv            # Stratified Phase 4 failure-tagging template
 ├── data/                                     # Local datasets & Redivis images (gitignored)
@@ -70,11 +71,11 @@ PYTHONPATH=src python3 -m healthcare_ai_eval.cli status
 PYTHONPATH=src python3 -m healthcare_ai_eval.cli export-traces --input runs/example.jsonl --output traces/example.html
 ```
 
-## Phase 0–5 Workflow Overview
+## Phase 0–5 Workflow Overview (MedAgentBench-First)
 
-1. **Phase 0 — Access & Setup:** Resolve items in [docs/evaluation-concerns-and-risks.md](docs/evaluation-concerns-and-risks.md), request Redivis access, install dependencies (`uv sync --extra dev --extra observability --extra benchmarks`), copy `.env.example` to `.env`, and stand up FHIR containers.
-2. **Phase 1 — Smoke Test:** Run 10–20 tasks on 2 models (`MedAgentBench` + `HealthBench Professional`) and inspect traces for tool-schema or truncation issues.
-3. **Phase 2 — Lock Protocol & Run Matrix:** Freeze `configs/models.yaml` and `configs/protocol.yaml`; execute full matrix with checkpointed JSONL logging in `runs/`.
-4. **Phase 3 — Grade & Aggregate:** Run decoupled deterministic and LLM rubric graders; compute `pass@1`, `pass^k`, Wilson CIs, paired tests, and cost per successful task.
-5. **Phase 4 — Failure Audit:** Populate `audits/failure_audit_template.csv` from a stratified sample of failed trajectories; run optional RQ5 cross-judge validation.
-6. **Phase 5 — Report:** Generate scorecards and release permitted artifacts (never commit or publish DUA-restricted raw `PhysicianBench` payloads).
+1. **Phase 0 — Access & Setup:** Resolve items in [docs/evaluation-concerns-and-risks.md](docs/evaluation-concerns-and-risks.md), copy `.env.example` to `.env`, install OrbStack/Docker, start `medagentbench-fhir` (`docker compose -f infra/docker-compose.fhir.yml up -d medagentbench-fhir`), and download `refsol.py` into `external/MedAgentBench/src/server/tasks/medagentbench/refsol.py`.
+2. **Phase 1A — MedAgentBench Smoke Test & Deterministic Grading (Zero Judge Cost):** Run 20 stratified tasks (`task1`–`task10`) with `uv run hc-eval smoke-test --benchmark medagentbench --model gemma-4-26b-a4b --limit 20 --export-html`, grade deterministically with `uv run hc-eval grade --benchmark medagentbench --input runs/medagentbench/smoke-mab__gemma-4-26b-a4b.jsonl`, and inspect traces (`export-traces --grades ...`).
+3. **Phase 1B / 1C — HealthBench Professional & PhysicianBench Smoke Tests:** Validate stateless `HealthBench Professional` (15 tasks + Batch API export) and DUA-restricted `PhysicianBench` (5 tasks after live ZDR verification).
+4. **Phase 2 & 3 — Lock Protocol, Run Matrix & Grade:** Freeze `configs/models.yaml` and `configs/protocol.yaml`; run and grade in order `MedAgentBench` (300 × 9) → `HealthBench Professional` (525 × 9) → `PhysicianBench` (100 × 9 Stage 1 `k=1`, then top-4 `k=3`).
+5. **Phase 4 — Failure Audit:** Populate `audits/failure_audit_template.csv` from 60 stratified failed trajectories (30 `PhysicianBench` + 30 `MedAgentBench`); run RQ5 open-judge validation.
+6. **Phase 5 — Report:** Generate scorecards in `reports/` and release permitted artifacts (never commit or publish DUA-restricted raw `PhysicianBench` payloads).

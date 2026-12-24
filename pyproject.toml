@@ -52,8 +52,9 @@ target-version = "py311"
 select = ["E", "F", "I", "UP", "B"]
 
 [tool.ruff.lint.per-file-ignores]
-# Verbatim upstream GRADER_TEMPLATE prompt & self-contained HTML/CSS viewer template
+# Verbatim upstream prompts & self-contained HTML/CSS viewer template
 "src/healthcare_ai_eval/healthbench_adapter.py" = ["E501"]
+"src/healthcare_ai_eval/runners/medagentbench.py" = ["E501"]
 "src/healthcare_ai_eval/tracing.py" = ["E501"]
 
 [tool.pytest.ini_options]

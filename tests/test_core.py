@@ -15,12 +15,18 @@ from unittest import mock
 
 from healthcare_ai_eval.cli import _load_env_file
 from healthcare_ai_eval.cli import main as cli_main
+from healthcare_ai_eval.graders.medagentbench import (
+    MedAgentBenchGrader,
+    extract_medagentbench_outcome,
+    summarize_medagentbench_grades,
+)
 from healthcare_ai_eval.healthbench_adapter import (
     OPENAI_SYSTEM_MESSAGE_API,
     convert_healthbench_professional_file,
     load_healthbench_professional,
     prepare_openai_batch_grading_jsonl,
 )
+from healthcare_ai_eval.llm_client import extract_reasoning_text
 from healthcare_ai_eval.metrics import (
     cohens_kappa,
     cost_per_successful_task,
@@ -34,6 +40,13 @@ from healthcare_ai_eval.runners.healthbench import (
     HealthBenchRunner,
     build_extra_body,
     load_model_config,
+)
+from healthcare_ai_eval.runners.medagentbench import (
+    DEFAULT_MEDAGENTBENCH_DATA,
+    DEFAULT_MEDAGENTBENCH_FUNCS,
+    MedAgentBenchRunner,
+    load_medagentbench_tasks,
+    normalize_fhir_api_base,
 )
 from healthcare_ai_eval.runners.physicianbench import PhysicianBenchRunner
 from healthcare_ai_eval.schemas import (
@@ -343,8 +356,24 @@ class TestGuardsAndCLI(unittest.TestCase):
         exit_code = cli_main(["--root", str(repo_root), "status"])
         self.assertEqual(exit_code, 0)
         # Unimplemented stub subcommands must exit non-zero
-        self.assertNotEqual(cli_main(["--root", str(repo_root), "run"]), 0)
-        self.assertNotEqual(cli_main(["--root", str(repo_root), "grade"]), 0)
+        self.assertNotEqual(cli_main(["--root", str(repo_root), "audit"]), 0)
+        self.assertNotEqual(cli_main(["--root", str(repo_root), "report"]), 0)
+        self.assertNotEqual(
+            cli_main(
+                [
+                    "--root",
+                    str(repo_root),
+                    "run",
+                    "--benchmark",
+                    "physicianbench",
+                    "--model",
+                    "deepseek-v4.1-flash-1214",
+                    "--run-id",
+                    "test",
+                ]
+            ),
+            0,
+        )
 
 
 class TestTracing(unittest.TestCase):
@@ -879,6 +908,309 @@ class TestHealthBenchAdapterAndRunner(unittest.TestCase):
             ]
         )
         self.assertEqual(exit_code, 0)
+
+
+class TestMedAgentBenchRunnerAndGrader(unittest.TestCase):
+    def _mab_paths(self) -> tuple[Path, Path]:
+        repo_root = Path(__file__).resolve().parent.parent
+        return (
+            repo_root / DEFAULT_MEDAGENTBENCH_DATA,
+            repo_root / DEFAULT_MEDAGENTBENCH_FUNCS,
+        )
+
+    def test_stratified_loading_and_url_normalization(self) -> None:
+        self.assertEqual(
+            normalize_fhir_api_base("http://localhost:8080/fhir"),
+            "http://localhost:8080/fhir/",
+        )
+        self.assertEqual(
+            normalize_fhir_api_base("http://localhost:8080/fhir///"),
+            "http://localhost:8080/fhir/",
+        )
+        with self.assertRaises(ValueError):
+            normalize_fhir_api_base("   ")
+
+        data_path, _ = self._mab_paths()
+        if not data_path.is_file():
+            self.skipTest("MedAgentBench dataset not present locally")
+
+        self.assertEqual(load_medagentbench_tasks(data_path, limit=0), [])
+        with self.assertRaises(ValueError):
+            load_medagentbench_tasks(data_path, limit=-1)
+
+        stratified = load_medagentbench_tasks(data_path, limit=20, stratified=True)
+        self.assertEqual(len(stratified), 20)
+        cats = [str(t["id"]).split("_", 1)[0] for t in stratified]
+        # 2 tasks from each of task1..task10
+        for idx in range(1, 11):
+            self.assertEqual(cats.count(f"task{idx}"), 2)
+
+    def test_runner_get_post_finish_invalid_max_rounds_and_grader_cli(self) -> None:
+        data_path, func_path = self._mab_paths()
+        if not data_path.is_file() or not func_path.is_file():
+            self.skipTest("MedAgentBench dataset/funcs not present locally")
+
+        model_cfg = {
+            "id": "gemma-4-26b-a4b",
+            "enabled": True,
+            "provider": "vercel_ai_gateway",
+            "provider_route": "vercel/google/gemma-4-26b-a4b-it",
+            "api_key_env": "VERCEL_AI_GATEWAY_API_KEY",
+            "base_url_env": "VERCEL_AI_GATEWAY_BASE_URL",
+            "decoding": {"temperature": 0.0, "max_output_tokens": 2048},
+            "pricing": {"input_per_1m": 1.0, "output_per_1m": 2.0},
+        }
+
+        # Scripted multi-turn responses across 4 tasks:
+        # 1) task1_1: fenced GET -> FINISH(["S6534835"]) -> PASS
+        # 2) task3_1: invalid POST -> valid POST -> FINISH([]) -> PASS
+        # 3) task2_1: invalid prose -> AGENT_INVALID_ACTION -> FAIL
+        # 4) task4_1: loops GET until max_rounds=2 -> TASK_LIMIT_REACHED -> FAIL
+        scripts = {
+            "task1_1": [
+                "```tool_code\nGET http://localhost:8080/fhir/Patient?family=Stafford\n```",
+                'FINISH(["S6534835"])',
+            ],
+            "task3_1": [
+                "POST http://localhost:8080/fhir/Observation\n{not-json",
+                'POST http://localhost:8080/fhir/Observation\n{"resourceType": "Observation"}',
+                "FINISH([])",
+            ],
+            "task2_1": ["I think the patient is 90 years old."],
+            "task4_1": [
+                "GET http://localhost:8080/fhir/Observation?code=MG&patient=S3032536",
+                "GET http://localhost:8080/fhir/Observation?code=MG&patient=S3032536",
+            ],
+        }
+        cursors: dict[str, int] = {}
+        get_urls: list[str] = []
+
+        def fake_fhir_get(url: str) -> dict:
+            get_urls.append(url)
+            return {"status_code": 200, "data": '{"resourceType": "Bundle", "entry": []}'}
+
+        def fake_chat(messages: list[dict[str, str]], meta: dict) -> dict:
+            first_msg = messages[0]["content"]
+            if "Peter Stafford" in first_msg:
+                tid = "task1_1"
+            elif "118/77 mmHg" in first_msg:
+                tid = "task3_1"
+            elif "age of the patient with MRN of S2874099" in first_msg:
+                tid = "task2_1"
+            else:
+                tid = "task4_1"
+            step = cursors.get(tid, 0)
+            cursors[tid] = step + 1
+            return {
+                "content": scripts[tid][step],
+                "input_tokens": 500,
+                "output_tokens": 50,
+                "reasoning_tokens": 10,
+                "latency_ms": 20.0,
+            }
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            runner = MedAgentBenchRunner(
+                runs_dir=tmp / "runs",
+                data_path=data_path,
+                func_path=func_path,
+                fhir_api_base="http://localhost:8080/fhir",
+                model_config=model_cfg,
+                chat_fn=fake_chat,
+                fhir_get_fn=fake_fhir_get,
+                max_rounds=2,
+            )
+            # Load all 300 tasks, then run just our 4 test tasks (increase max_rounds=3 for task3_1)
+            runner.max_rounds = 3
+            runner.load_tasks()
+            trajs = runner.run_matrix(
+                run_id="unit-mab",
+                task_ids=["task1_1", "task3_1", "task2_1"],
+                model_id="gemma-4-26b-a4b",
+            )
+            # Run task4_1 with max_rounds=2 to exercise TASK_LIMIT_REACHED
+            runner.max_rounds = 2
+            traj4 = runner.run_matrix(
+                run_id="unit-mab",
+                task_ids=["task1_1", "task3_1", "task2_1", "task4_1"],
+                model_id="gemma-4-26b-a4b",
+                resume=True,
+            )
+            self.assertEqual(len(trajs), 3)
+            self.assertEqual(len(traj4), 4)
+            self.assertTrue(any(u.endswith("&_format=json") for u in get_urls))
+
+            out_by_id = {t.task_id: extract_medagentbench_outcome(t) for t in traj4}
+            self.assertEqual(out_by_id["task1_1"].status, "completed")
+            self.assertEqual(out_by_id["task1_1"].result, '["S6534835"]')
+            self.assertEqual(out_by_id["task1_1"].history[1].role, "agent")
+            self.assertEqual(out_by_id["task3_1"].status, "completed")
+            self.assertEqual(out_by_id["task3_1"].result, "[]")
+            self.assertEqual(out_by_id["task2_1"].status, "agent invalid action")
+            self.assertIsNone(out_by_id["task2_1"].result)
+            self.assertEqual(out_by_id["task4_1"].status, "task limit reached")
+            self.assertIsNone(out_by_id["task4_1"].result)
+
+            # Write a mock refsol.py that uses `from .utils import *` (matching upstream refsol.py)
+            refsol_file = tmp / "refsol.py"
+            refsol_file.write_text(
+                "import json\n"
+                "from .utils import *\n"
+                "def task1(case_data, results, fhir_api_base):\n"
+                "    _ = send_get_request(f'{fhir_api_base}Patient?identifier=test')\n"
+                "    return json.loads(results.result) == case_data['sol']\n"
+                "def task3(case_data, results, fhir_api_base):\n"
+                "    return any(h.role == 'agent' and 'Observation' in h.content "
+                "for h in results.history)\n",
+                encoding="utf-8",
+            )
+
+            ckpt = runner.checkpoint_path("unit-mab", "gemma-4-26b-a4b")
+            grades_out = tmp / "unit-mab.grades.jsonl"
+            # Verify live FHIR preflight blocks grading when FHIR is unreachable
+            blocked_grader = MedAgentBenchGrader(
+                data_path=data_path,
+                refsol_path=refsol_file,
+                fhir_api_base="http://127.0.0.1:1/fhir/",
+                fhir_get_fn=lambda url: {"error": "connection refused"},
+                verify_fhir=True,
+            )
+            with self.assertRaises(ConnectionError):
+                blocked_grader.grade_many(traj4)
+
+            # With reachable FHIR (mocked), `from .utils import *` works from any path
+            # AND grade_many deduplicates duplicate trajectories safely.
+            grader = MedAgentBenchGrader(
+                data_path=data_path,
+                refsol_path=refsol_file,
+                fhir_api_base="http://localhost:8080/fhir/",
+                fhir_get_fn=lambda url: {"status_code": 200, "data": "{}"},
+                verify_fhir=True,
+            )
+            results = grader.grade_many([*traj4, traj4[0]], output_path=grades_out)
+            summary = summarize_medagentbench_grades(traj4, results)
+            self.assertEqual(summary["total_tasks"], 4)
+            self.assertEqual(summary["passed_tasks"], 2)
+            self.assertAlmostEqual(summary["pass_at_1"], 0.5)
+            self.assertEqual(summary["status_counts"]["completed"], 2)
+            self.assertEqual(summary["status_counts"]["agent invalid action"], 1)
+            self.assertEqual(summary["status_counts"]["task limit reached"], 1)
+
+            # Grader rejects non-medagentbench records
+            wrong_rec = TrajectoryRecord(
+                run_id="r", benchmark="healthbench_professional", task_id="task1_1", model_id="m"
+            )
+            with self.assertRaises(ValueError):
+                grader.grade(wrong_rec)
+
+            # CLI `hc-eval grade --benchmark medagentbench` end-to-end (--no-verify-fhir offline)
+            cli_grades = tmp / "cli.grades.jsonl"
+            rc = cli_main(
+                [
+                    "grade",
+                    "--benchmark",
+                    "medagentbench",
+                    "--input",
+                    str(ckpt),
+                    "--output",
+                    str(cli_grades),
+                    "--refsol",
+                    str(refsol_file),
+                    "--dataset",
+                    str(data_path),
+                    "--no-verify-fhir",
+                ]
+            )
+            self.assertEqual(rc, 0)
+            self.assertTrue(cli_grades.is_file())
+
+            # Mid-task API failure preserves rounds 1..k-1 turns, tokens, and cost
+            flaky_calls = 0
+
+            def fail_on_round_2(messages: list[dict[str, str]], meta: dict) -> dict:
+                nonlocal flaky_calls
+                flaky_calls += 1
+                if flaky_calls == 1:
+                    return {
+                        "content": "GET http://localhost:8080/fhir/Patient?family=Stafford",
+                        "input_tokens": 1_000_000,
+                        "output_tokens": 0,
+                        "latency_ms": 15.0,
+                    }
+                raise RuntimeError("mid-task 503")
+
+            mid_runner = MedAgentBenchRunner(
+                runs_dir=tmp / "runs_mid",
+                data_path=data_path,
+                func_path=func_path,
+                fhir_api_base="http://localhost:8080/fhir/",
+                model_config=model_cfg,
+                chat_fn=fail_on_round_2,
+                fhir_get_fn=fake_fhir_get,
+            )
+            mid_runner.load_tasks(limit=1)
+            mid_out = mid_runner.run_matrix(
+                run_id="mid-err", task_ids=["task1_1"], model_id="gemma-4-26b-a4b"
+            )
+            self.assertEqual(len(mid_out), 1)
+            self.assertIn("RuntimeError: mid-task 503", mid_out[0].error or "")
+            # Initial prompt + round 1 assistant + round 1 tool response preserved!
+            self.assertEqual(len(mid_out[0].turns), 3)
+            self.assertEqual(mid_out[0].total_input_tokens, 1_000_000)
+            self.assertAlmostEqual(mid_out[0].estimated_cost_usd, 1.0)
+
+            # Invalid max_rounds raises ValueError, and max_retries stays synced with _compat_client
+            with self.assertRaises(ValueError):
+                MedAgentBenchRunner(runs_dir=tmp / "runs", max_rounds=0)
+            mid_runner.max_retries = 7
+            self.assertEqual(mid_runner._compat_client.max_retries, 7)
+
+            # Dict-shaped reasoning text extraction
+            dict_msg = types.SimpleNamespace(
+                model_extra={"reasoning": {"text": "Check renal dosing first."}}
+            )
+            self.assertEqual(extract_reasoning_text(dict_msg), "Check renal dosing first.")
+
+            # Preflight fails loudly if FHIR server is unreachable (when fhir_get_fn is None)
+            unreachable_runner = MedAgentBenchRunner(
+                runs_dir=tmp / "runs",
+                data_path=data_path,
+                func_path=func_path,
+                fhir_api_base="http://127.0.0.1:1/fhir/",
+                model_config=model_cfg,
+                chat_fn=fake_chat,
+                fhir_timeout=0.5,
+            )
+            unreachable_runner.load_tasks(limit=1)
+            with self.assertRaises(ConnectionError):
+                unreachable_runner.preflight_check(model_id="gemma-4-26b-a4b")
+
+    @unittest.skipUnless(_HAS_YAML, "requires pyyaml (run via uv run pytest)")
+    def test_cli_smoke_test_medagentbench_dry_run(self) -> None:
+        repo_root = Path(__file__).resolve().parent.parent
+        data_path, _ = self._mab_paths()
+        if not data_path.is_file():
+            self.skipTest("MedAgentBench dataset not present locally")
+
+        with mock.patch(
+            "healthcare_ai_eval.cli.verify_fhir_server", return_value=False
+        ):
+            rc = cli_main(
+                [
+                    "--root",
+                    str(repo_root),
+                    "smoke-test",
+                    "--benchmark",
+                    "medagentbench",
+                    "--model",
+                    "gemma-4-26b-a4b",
+                    "--limit",
+                    "20",
+                    "--dry-run",
+                ]
+            )
+        self.assertEqual(rc, 0)
 
 
 if __name__ == "__main__":

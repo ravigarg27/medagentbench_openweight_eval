@@ -10,10 +10,27 @@ study_scope:
   proprietary_models: cited_published_references_only
   estimated_total_usd_k1: 123 # ~$63 open models/subs + ~$54 judges (w/ HB Batch) + ~$6 GPU VM
 
-execution_order: # Cheapest to most expensive
+execution_order: # Cheapest & zero-judge first -> most expensive last
   - medagentbench
   - healthbench_professional
   - physicianbench
+
+phase_order:
+  phase_1a_medagentbench_first:
+    benchmark: medagentbench
+    why_first: "Zero LLM judge cost, deterministic refsol.py grading, read-only FHIR container, published MedGemma 2 (86.3%) / Gemma 4 (81.3%) anchors."
+    smoke_tasks: 20 # Stratified: 2 tasks across each of task1..task10 (covers GET + POST)
+    full_tasks: 300
+  phase_1b_healthbench_professional:
+    benchmark: healthbench_professional
+    why_second: "Stateless API (no Docker), MIT-licensed, 50%-off OpenAI Batch API judging."
+    smoke_tasks: 15
+    full_tasks: 525
+  phase_1c_physicianbench:
+    benchmark: physicianbench
+    why_last: "Highest cost, DUA-restricted Redivis FHIR container, requires verified ZDR on both agent & judge."
+    smoke_tasks: 5
+    full_tasks: 100
 
 decoding_defaults:
   temperature: 0.0 # Override per model in configs/models.yaml only if unsupported/discouraged
@@ -28,12 +45,12 @@ grading_optimization:
 
 smoke_test:
   task_counts:
-    medagentbench: 15
+    medagentbench: 20 # Stratified across task1..task10 (2 per category)
     healthbench_professional: 15
     physicianbench: 5
   models:
     - deepseek-v4.1-flash-1214
-    - medgemma-2-26b-moe
+    - gemma-4-26b-a4b # Calibration anchor (published MedAgentBench: 81.3%); add medgemma-2-26b-moe once GPU VM is up
   cost_gate_required_before_phase_2: true
 
 replicates:
