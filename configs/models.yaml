@@ -1,0 +1,256 @@
+# Finalized Open-Weights-Only Evaluation Matrix (9 Active Models — "Fast & Clean")
+#
+# Routing plan (~$123 estimated total for k=1 across all 3 benchmarks w/ Batch judging + GPU VM):
+#   1. Vercel AI Gateway ($20 Token Pass Plus + overflow): Kimi K3.1 Pro, DeepSeek V4.1 Flash 1214
+#   2. Ollama Cloud Pro ($20/mo -> $60 blanket-ZDR credits): GLM-5.4, Muse Spark Open
+#   3. Vercel AI Gateway PAYG (0% markup + per-request ZDR): Mistral 5 Flash, Inkling 2 Small,
+#      Gemma 4 26B A4B, Qwen4 35B A3B
+#   4. Self-hosted A100 80GB GPU VM (Hyperstack / RunPod Secure): MedGemma 2 26B MoE
+#
+# Closed frontier models are cited from published official/leaderboard sources below
+# instead of being re-run, cutting cost by >65% and removing OpenAI same-family judge bias.
+# Verify exact live Vercel / Ollama Cloud slugs before Phase 2.
+
+models:
+  # --- Vercel AI Gateway: $20 Token Pass Plus (blanket ZDR) ---
+  - id: kimi-k3.1-pro
+    display_name: Kimi K3.1 Pro
+    lab: Moonshot AI
+    tier: open_frontier
+    enabled: true
+    status: pending_slug_verification
+    provider: vercel_ai_gateway
+    billing_bucket: vercel_token_pass_plus
+    api_key_env: VERCEL_AI_GATEWAY_API_KEY
+    base_url_env: VERCEL_AI_GATEWAY_BASE_URL
+    provider_route: vercel/moonshotai/kimi-k3.1-pro
+    checkpoint_id: moonshotai/kimi-k3.1-pro
+    params_total: "~3T"
+    params_active: tbd
+    precision: api_fp8_or_bf16
+    decoding:
+      temperature: 0.0
+      reasoning_effort: null
+      max_output_tokens: 16384
+    zdr_mode: per_request_zdr
+    zdr_verified: false # Flip to true only after verifying ZDR in Phase 1 (docs/evaluation-concerns-and-risks.md #1)
+    notes: "Current overall open-weights leader (1.05M context). 4x drain multiplier on Token Pass."
+
+  - id: deepseek-v4.1-flash-1214
+    display_name: DeepSeek V4.1 Flash (1214)
+    lab: DeepSeek
+    tier: open_frontier
+    enabled: true
+    status: pending_slug_verification
+    provider: vercel_ai_gateway
+    billing_bucket: vercel_token_pass_plus
+    api_key_env: VERCEL_AI_GATEWAY_API_KEY
+    base_url_env: VERCEL_AI_GATEWAY_BASE_URL
+    provider_route: vercel/deepseek/deepseek-v4.1-flash-1214
+    checkpoint_id: deepseek/deepseek-v4.1-flash-1214
+    params_total: tbd
+    params_active: tbd
+    precision: api_fp8_or_bf16
+    decoding:
+      temperature: 0.0
+      reasoning_effort: null
+      max_output_tokens: 16384
+    zdr_mode: per_request_zdr
+    zdr_verified: false # Flip to true only after verifying ZDR in Phase 1 (docs/evaluation-concerns-and-risks.md #1)
+    notes: "Direct successor to DeepSeek V4-Pro. Calibration anchor: HealthBench Prof. ~50.7%."
+
+  # --- Ollama Cloud Pro: $20/mo -> $60 blanket-ZDR credits ---
+  - id: glm-5.4
+    display_name: GLM-5.4
+    lab: Zhipu AI
+    tier: dec_2026_challenger
+    enabled: true
+    status: pending_slug_verification
+    provider: ollama_cloud
+    billing_bucket: ollama_cloud_pro
+    api_key_env: OLLAMA_API_KEY
+    base_url_env: OLLAMA_CLOUD_BASE_URL
+    provider_route: ollama_cloud/glm-5.4
+    checkpoint_id: glm-5.4
+    params_total: tbd
+    params_active: tbd
+    precision: api_fp8_or_bf16
+    decoding:
+      temperature: 0.0
+      reasoning_effort: null
+      max_output_tokens: 16384
+    zdr_mode: blanket_zdr
+    zdr_verified: false # Flip to true only after verifying Ollama Cloud ZDR in Phase 1
+    notes: "Flagship Loop Transformer architecture (1M context). Token Pass excludes GLM-5.4."
+
+  - id: muse-spark-open
+    display_name: Muse Spark Open
+    lab: Meta Superintelligence Labs
+    tier: dec_2026_challenger
+    enabled: true
+    status: pending_slug_verification
+    provider: ollama_cloud
+    billing_bucket: ollama_cloud_pro
+    api_key_env: OLLAMA_API_KEY
+    base_url_env: OLLAMA_CLOUD_BASE_URL
+    provider_route: ollama_cloud/muse-spark-open
+    checkpoint_id: muse-spark-open
+    params_total: "816B"
+    params_active: "42B"
+    precision: api_fp8_or_bf16
+    decoding:
+      temperature: null # Verify whether reasoning model supports temperature=0
+      reasoning_effort: medium
+      max_output_tokens: 16384
+    zdr_mode: blanket_zdr
+    zdr_verified: false # Flip to true only after verifying Ollama Cloud ZDR in Phase 1
+    notes: "US open-weights reasoning model optimized for agentic tool calling."
+
+  # --- Vercel AI Gateway: Standard PAYG (0% markup + per-request ZDR) ---
+  - id: mistral-5-flash
+    display_name: Mistral 5 Flash
+    lab: Mistral AI
+    tier: dec_2026_challenger
+    enabled: true
+    status: pending_slug_verification
+    provider: vercel_ai_gateway
+    billing_bucket: vercel_payg
+    api_key_env: VERCEL_AI_GATEWAY_API_KEY
+    base_url_env: VERCEL_AI_GATEWAY_BASE_URL
+    provider_route: vercel/mistral/mistral-5-flash
+    checkpoint_id: mistral/mistral-5-flash
+    params_total: "422B"
+    params_active: "24B"
+    precision: api_fp8_or_bf16
+    decoding:
+      temperature: 0.0
+      reasoning_effort: null
+      max_output_tokens: 16384
+    zdr_mode: per_request_zdr
+    zdr_verified: false # Flip to true only after verifying zeroDataRetention=true in Phase 1
+    notes: "European open-weights challenger; ~$0.21/$0.60 per 1M tokens."
+
+  - id: inkling-2-small
+    display_name: Inkling 2 Small
+    lab: Thinking Machines Lab
+    tier: dec_2026_challenger
+    enabled: true
+    status: pending_slug_verification
+    provider: vercel_ai_gateway
+    billing_bucket: vercel_payg
+    api_key_env: VERCEL_AI_GATEWAY_API_KEY
+    base_url_env: VERCEL_AI_GATEWAY_BASE_URL
+    provider_route: vercel/thinkingmachines/inkling-2-small
+    checkpoint_id: thinkingmachines/inkling-2-small # Verify exact Vercel slug in dashboard
+    params_total: "594B"
+    params_active: "17B-18B"
+    precision: api_fp8_or_bf16
+    decoding:
+      temperature: 0.0
+      reasoning_effort: null
+      max_output_tokens: 16384
+    zdr_mode: per_request_zdr
+    zdr_verified: false # Flip to true only after verifying zeroDataRetention=true in Phase 1
+    notes: "US open-weights MoE challenger (~$0.15-$0.30 / $0.50-$1.00 per 1M tokens)."
+
+  - id: gemma-4-26b-a4b
+    display_name: Gemma 4 26B A4B
+    lab: Google DeepMind
+    tier: generalist_on_prem_control
+    enabled: true
+    status: pending_slug_verification
+    provider: vercel_ai_gateway
+    billing_bucket: vercel_payg
+    api_key_env: VERCEL_AI_GATEWAY_API_KEY
+    base_url_env: VERCEL_AI_GATEWAY_BASE_URL
+    provider_route: vercel/google/gemma-4-26b-a4b-it
+    checkpoint_id: google/gemma-4-26b-a4b-it
+    params_total: "26B"
+    params_active: "4B"
+    precision: api_fp8_or_bf16
+    decoding:
+      temperature: 0.0
+      reasoning_effort: null
+      max_output_tokens: 16384
+    zdr_mode: per_request_zdr
+    zdr_verified: false # Flip to true only after verifying zeroDataRetention=true in Phase 1
+    notes: "RQ2 base-model control for MedGemma 2. Published MedAgentBench anchor: 81.3%."
+
+  - id: qwen4-35b-a3b
+    display_name: Qwen4 35B A3B
+    lab: Alibaba (Qwen)
+    tier: generalist_on_prem
+    enabled: true
+    status: pending_slug_verification
+    provider: vercel_ai_gateway
+    billing_bucket: vercel_payg
+    api_key_env: VERCEL_AI_GATEWAY_API_KEY
+    base_url_env: VERCEL_AI_GATEWAY_BASE_URL
+    provider_route: vercel/alibaba/qwen4-35b-a3b
+    checkpoint_id: alibaba/qwen4-35b-a3b # Verify exact Vercel slug in dashboard
+    params_total: "35B"
+    params_active: "3B"
+    precision: api_fp8_or_bf16
+    decoding:
+      temperature: 0.0
+      reasoning_effort: null
+      max_output_tokens: 16384
+    zdr_mode: per_request_zdr
+    zdr_verified: false # Flip to true only after verifying zeroDataRetention=true in Phase 1
+    notes: "Compact generalist MoE baseline (~$0.02-$0.06 / $0.15-$0.36 per 1M tokens)."
+
+  # --- Self-Hosted A100 80GB GPU VM (Hyperstack / RunPod Secure) ---
+  - id: medgemma-2-26b-moe
+    display_name: MedGemma 2 26B MoE
+    lab: Google Research
+    tier: medical_specialized_on_prem
+    enabled: true
+    status: pending_slug_verification
+    provider: self_hosted_vllm
+    billing_bucket: gpu_vm_a100_80gb
+    api_key_env: null
+    base_url_env: LOCAL_OPENAI_BASE_URL
+    provider_route: local/medgemma-2-26b-moe
+    checkpoint_id: google/medgemma-2-26b-a4b # Verify exact HF repo ID before Phase 2
+    params_total: "26B"
+    params_active: "4B"
+    precision: bf16_or_fp8_preferred
+    decoding:
+      temperature: 0.0
+      reasoning_effort: null
+      max_output_tokens: 16384
+    zdr_mode: self_hosted
+    zdr_verified: false # Self-hosted GPU VM; flip to true once local VM isolation is verified
+    notes: "Not hosted on Vercel or Ollama Cloud. Published MedAgentBench anchor: 86.3%."
+
+# Cited proprietary reference anchors (NOT re-run in this open-weights-only study)
+published_references:
+  - name: GPT-5.5
+    lab: OpenAI
+    physicianbench_pass_at_1: 46.3
+    physicianbench_pass_cube: 28.0
+    healthbench_professional_length_adjusted: 51.8
+    source: "HealthRex/PhysicianBench official repo (high effort) & OpenAI GPT-5.5 System Card"
+
+  - name: GPT-5.6-sol
+    lab: OpenAI
+    physicianbench_pass_at_1: 50.0
+    physicianbench_pass_cube: 31.0
+    healthbench_professional_length_adjusted: 60.5
+    source: "HealthRex/PhysicianBench official repo & OpenAI GPT-5.6 System Card"
+
+  - name: Claude Opus 5.5
+    lab: Anthropic
+    physicianbench_pass_at_1: 68.4
+    healthbench_professional_length_adjusted: 65.6
+    source: "Third-party trackers (max effort; not yet on Stanford repo leaderboard)"
+
+  - name: Claude Opus 5.6
+    lab: Anthropic
+    healthbench_professional_length_adjusted: 74.3
+    source: "Artificial Analysis / BenchLeader (late Dec 2026)"
+
+  - name: GPT-6.2 Astra
+    lab: OpenAI
+    healthbench_professional_length_adjusted: 66.3
+    source: "OpenAI / healthbenchprofessional.com / BenchLM"

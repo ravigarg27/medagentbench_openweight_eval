@@ -1,0 +1,885 @@
+"""Unit tests for healthcare-ai-eval core modules and HealthBench runner."""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import json
+import math
+import os
+import tempfile
+import types
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from healthcare_ai_eval.cli import _load_env_file
+from healthcare_ai_eval.cli import main as cli_main
+from healthcare_ai_eval.healthbench_adapter import (
+    OPENAI_SYSTEM_MESSAGE_API,
+    convert_healthbench_professional_file,
+    load_healthbench_professional,
+    prepare_openai_batch_grading_jsonl,
+)
+from healthcare_ai_eval.metrics import (
+    cohens_kappa,
+    cost_per_successful_task,
+    mcnemar_test,
+    pass_at_1,
+    pass_power_k,
+    spearman_rank_correlation,
+    wilson_ci,
+)
+from healthcare_ai_eval.runners.healthbench import (
+    HealthBenchRunner,
+    build_extra_body,
+    load_model_config,
+)
+from healthcare_ai_eval.runners.physicianbench import PhysicianBenchRunner
+from healthcare_ai_eval.schemas import (
+    FailureAuditRecord,
+    GradingResult,
+    ToolCallRecord,
+    TrajectoryRecord,
+    TurnRecord,
+    append_jsonl,
+    load_jsonl,
+    make_trace_id,
+)
+from healthcare_ai_eval.taxonomy import (
+    FailureCategory,
+    summarize_failure_distribution,
+    validate_failure_tags,
+)
+from healthcare_ai_eval.tracing import (
+    LangfuseTraceSink,
+    LocalJsonlTraceSink,
+    export_traces_html,
+    validate_local_host,
+)
+
+_HAS_YAML = importlib.util.find_spec("yaml") is not None
+
+
+class TestSchemas(unittest.TestCase):
+    def test_trajectory_jsonl_roundtrip(self) -> None:
+        record = TrajectoryRecord(
+            run_id="smoke-001",
+            benchmark="medagentbench",
+            task_id="task-42",
+            model_id="medgemma-2-26b-moe",
+            replicate=0,
+            specialty="cardiology",
+            decoding={"temperature": 0.0, "max_output_tokens": 4096},
+            turns=[
+                TurnRecord(
+                    turn_index=0,
+                    role="assistant",
+                    content="Querying labs.",
+                    tool_calls=[
+                        ToolCallRecord(
+                            name="fhir_get",
+                            arguments={"resource": "Observation", "patient": "P1"},
+                            response_status="200",
+                            response_payload="{}",
+                            latency_ms=120.5,
+                        )
+                    ],
+                    input_tokens=500,
+                    output_tokens=60,
+                    latency_ms=340.0,
+                )
+            ],
+            final_output="Ordered follow-up.\u2028Second line.\u2029Third line.",
+            total_input_tokens=500,
+            total_output_tokens=60,
+            total_latency_ms=340.0,
+            estimated_cost_usd=0.004,
+            dua_restricted=False,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "runs" / "smoke.jsonl"
+            append_jsonl(path, record)
+            # U+2028 / U+2029 must be escaped so even .splitlines() reads a single JSON line
+            raw_lines = path.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(raw_lines), 1)
+            loaded = load_jsonl(path)
+
+        self.assertEqual(len(loaded), 1)
+        self.assertEqual(loaded[0].task_id, "task-42")
+        self.assertEqual(
+            loaded[0].final_output,
+            "Ordered follow-up.\u2028Second line.\u2029Third line.",
+        )
+        self.assertEqual(loaded[0].turns[0].tool_calls[0].name, "fhir_get")
+        self.assertAlmostEqual(loaded[0].estimated_cost_usd, 0.004)
+        self.assertEqual(
+            loaded[0].trace_id,
+            make_trace_id("smoke-001", "medagentbench", "task-42", "medgemma-2-26b-moe", 0),
+        )
+
+    def test_matching_trace_id_across_records(self) -> None:
+        traj = TrajectoryRecord(
+            run_id="r1",
+            benchmark="physicianbench",
+            task_id="pb-07",
+            model_id="kimi-k3.1-pro",
+            replicate=2,
+            dua_restricted=True,
+        )
+        grade = GradingResult(
+            run_id="r1",
+            benchmark="physicianbench",
+            task_id="pb-07",
+            model_id="kimi-k3.1-pro",
+            replicate=2,
+            passed=False,
+            score=0.25,
+        )
+        audit = FailureAuditRecord(
+            run_id="r1",
+            benchmark="physicianbench",
+            task_id="pb-07",
+            model_id="kimi-k3.1-pro",
+            replicate=2,
+            passed=False,
+            primary_failure_tag="incomplete_chart_retrieval",
+        )
+        expected = "r1:physicianbench:pb-07:kimi-k3.1-pro:r2"
+        self.assertEqual(traj.trace_id, expected)
+        self.assertEqual(grade.trace_id, expected)
+        self.assertEqual(audit.trace_id, expected)
+
+
+class TestTaxonomy(unittest.TestCase):
+    def test_validate_failure_tags(self) -> None:
+        primary, secondaries = validate_failure_tags(
+            "incomplete_chart_retrieval",
+            ["safety_or_critical_omission", "incomplete_chart_retrieval"],
+        )
+        self.assertEqual(primary, FailureCategory.INCOMPLETE_CHART_RETRIEVAL)
+        self.assertEqual(secondaries, [FailureCategory.SAFETY_OR_CRITICAL_OMISSION])
+
+        with self.assertRaises(ValueError):
+            validate_failure_tags("not_a_real_category")
+
+    def test_summarize_distribution(self) -> None:
+        dist = summarize_failure_distribution(
+            [
+                FailureCategory.CLINICAL_KNOWLEDGE_GAP,
+                "fhir_tool_schema_error",
+                "fhir_tool_schema_error",
+            ]
+        )
+        self.assertEqual(dist["clinical_knowledge_gap"], 1)
+        self.assertEqual(dist["fhir_tool_schema_error"], 2)
+        self.assertEqual(dist["looping_or_premature_stop"], 0)
+        self.assertEqual(len(dist), len(FailureCategory))
+
+
+class TestMetrics(unittest.TestCase):
+    def test_pass_rates(self) -> None:
+        self.assertAlmostEqual(pass_at_1([True, False, True, True]), 0.75)
+        self.assertAlmostEqual(pass_at_1([]), 0.0)
+        self.assertAlmostEqual(
+            pass_power_k(
+                {
+                    "t1": [True, True, True],
+                    "t2": [True, False, True],
+                    "t3": [False, False, False],
+                }
+            ),
+            1.0 / 3.0,
+        )
+        with self.assertRaises(ValueError):
+            pass_power_k({"t1": [True, True, True], "t2": [True]})
+
+    def test_wilson_ci(self) -> None:
+        low, high = wilson_ci(46, 100)
+        self.assertGreater(low, 0.36)
+        self.assertLess(low, 0.37)
+        self.assertGreater(high, 0.55)
+        self.assertLess(high, 0.57)
+
+        self.assertEqual(wilson_ci(0, 100)[0], 0.0)
+        self.assertEqual(wilson_ci(100, 100)[1], 1.0)
+
+    def test_mcnemar_test(self) -> None:
+        # Zero discordant pairs
+        same = mcnemar_test([True, False, True], [True, False, True])
+        self.assertEqual(same["b"], 0)
+        self.assertEqual(same["c"], 0)
+        self.assertAlmostEqual(same["exact_p_value"], 1.0)
+
+        # Strongly asymmetric: b=10, c=0 -> exact p = 2 / 2^10 = 2 / 1024
+        res = mcnemar_test([True] * 10 + [False] * 5, [False] * 15)
+        self.assertEqual(res["b"], 10)
+        self.assertEqual(res["c"], 0)
+        self.assertAlmostEqual(res["exact_p_value"], 2.0 / 1024.0)
+
+        # Large discordant count (>= 1024) must not overflow float conversion
+        large_sym = mcnemar_test(
+            [True] * 600 + [False] * 600,
+            [False] * 600 + [True] * 600,
+        )
+        self.assertEqual(large_sym["b"], 600)
+        self.assertEqual(large_sym["c"], 600)
+        self.assertAlmostEqual(large_sym["exact_p_value"], 1.0, places=6)
+
+        large_asym = mcnemar_test(
+            [True] * 650 + [False] * 550,
+            [False] * 650 + [True] * 550,
+        )
+        self.assertGreater(large_asym["exact_p_value"], 0.0)
+        self.assertLess(large_asym["exact_p_value"], 0.01)
+
+    def test_cohens_kappa(self) -> None:
+        self.assertAlmostEqual(cohens_kappa([1, 0, 1, 0], [1, 0, 1, 0]), 1.0)
+        self.assertAlmostEqual(cohens_kappa([1, 1, 0, 0], [1, 0, 1, 0]), 0.0)
+        self.assertAlmostEqual(cohens_kappa([1, 1], [1, 1]), 1.0)
+
+    def test_spearman_rank_correlation(self) -> None:
+        self.assertAlmostEqual(spearman_rank_correlation([1, 2, 3, 4], [10, 20, 30, 40]), 1.0)
+        self.assertAlmostEqual(spearman_rank_correlation([1, 2, 3, 4], [40, 30, 20, 10]), -1.0)
+        # Tie handling and constant variance
+        tied = spearman_rank_correlation([1.0, 2.0, 2.0, 4.0], [1.0, 3.0, 3.0, 5.0])
+        self.assertTrue(math.isclose(tied, 1.0))
+        self.assertEqual(spearman_rank_correlation([5.0, 5.0, 5.0], [1.0, 2.0, 3.0]), 0.0)
+
+    def test_cost_per_successful_task(self) -> None:
+        trajs = [
+            TrajectoryRecord(
+                run_id="r1",
+                benchmark="b",
+                task_id="t1",
+                model_id="m",
+                estimated_cost_usd=1.0,
+            ),
+            TrajectoryRecord(
+                run_id="r1",
+                benchmark="b",
+                task_id="t2",
+                model_id="m",
+                estimated_cost_usd=2.0,
+            ),
+        ]
+        results_one_pass = [
+            GradingResult(
+                run_id="r1", benchmark="b", task_id="t1", model_id="m", passed=True, score=1.0
+            ),
+            GradingResult(
+                run_id="r1", benchmark="b", task_id="t2", model_id="m", passed=False, score=0.0
+            ),
+        ]
+        self.assertAlmostEqual(cost_per_successful_task(trajs, results_one_pass), 3.0)
+
+        results_none = [
+            GradingResult(
+                run_id="r1", benchmark="b", task_id="t1", model_id="m", passed=False, score=0.0
+            ),
+            GradingResult(
+                run_id="r1", benchmark="b", task_id="t2", model_id="m", passed=False, score=0.0
+            ),
+        ]
+        self.assertIsNone(cost_per_successful_task(trajs, results_none))
+
+        # Mismatched trace_id raises ValueError instead of silently skewing cost
+        mismatched = [
+            GradingResult(
+                run_id="r1", benchmark="b", task_id="missing", model_id="m", passed=True, score=1.0
+            )
+        ]
+        with self.assertRaises(ValueError):
+            cost_per_successful_task(trajs, mismatched)
+
+        # Duplicate GradingResult trace_ids are rejected
+        with self.assertRaises(ValueError):
+            cost_per_successful_task(trajs, [results_one_pass[0], results_one_pass[0]])
+
+        # Retry spend on same trace_id + ungraded errored spend in same slice are included
+        trajs_with_retries = [
+            TrajectoryRecord(
+                run_id="r1",
+                benchmark="b",
+                task_id="t1",
+                model_id="m",
+                estimated_cost_usd=0.5,
+                error="429",
+            ),
+            *trajs,
+            TrajectoryRecord(
+                run_id="r1",
+                benchmark="b",
+                task_id="t3",
+                model_id="m",
+                estimated_cost_usd=1.5,
+                error="500",
+            ),
+            # Errored trajectory from a different model must not contaminate this slice
+            TrajectoryRecord(
+                run_id="r1",
+                benchmark="b",
+                task_id="t9",
+                model_id="other-model",
+                estimated_cost_usd=99.0,
+                error="500",
+            ),
+        ]
+        self.assertAlmostEqual(
+            cost_per_successful_task(trajs_with_retries, results_one_pass),
+            5.0,
+        )
+
+
+class TestGuardsAndCLI(unittest.TestCase):
+    def test_physicianbench_blocks_unverified_zdr(self) -> None:
+        runner = PhysicianBenchRunner(runs_dir=Path("/tmp"))
+        with self.assertRaises(PermissionError):
+            runner.preflight_check(model_id="gpt-5.5", zdr_verified=False)
+
+    def test_cli_status_succeeds(self) -> None:
+        repo_root = Path(__file__).resolve().parent.parent
+        exit_code = cli_main(["--root", str(repo_root), "status"])
+        self.assertEqual(exit_code, 0)
+        # Unimplemented stub subcommands must exit non-zero
+        self.assertNotEqual(cli_main(["--root", str(repo_root), "run"]), 0)
+        self.assertNotEqual(cli_main(["--root", str(repo_root), "grade"]), 0)
+
+
+class TestTracing(unittest.TestCase):
+    def test_dua_blocks_non_local_hosts(self) -> None:
+        validate_local_host("http://localhost:3000", dua_restricted=True)
+        validate_local_host("http://127.0.0.1:3000", dua_restricted=True)
+        validate_local_host("http://[::1]:3000", dua_restricted=True)
+        validate_local_host("https://cloud.langfuse.com", dua_restricted=False)
+
+        with self.assertRaises(PermissionError):
+            validate_local_host("https://cloud.langfuse.com", dua_restricted=True)
+
+        sink = LangfuseTraceSink(host="https://cloud.langfuse.com")
+        traj = TrajectoryRecord(
+            run_id="r1",
+            benchmark="physicianbench",
+            task_id="pb-01",
+            model_id="medgemma-2-26b-moe",
+            dua_restricted=True,
+        )
+        with self.assertRaises(PermissionError):
+            sink.record_trajectory(traj)
+
+        grade = GradingResult(
+            run_id="r1",
+            benchmark="physicianbench",
+            task_id="pb-01",
+            model_id="medgemma-2-26b-moe",
+            passed=True,
+            score=1.0,
+        )
+        with self.assertRaises(PermissionError):
+            sink.record_grade(grade, dua_restricted=True)
+
+    def test_local_jsonl_sink_and_html_export(self) -> None:
+        traj = TrajectoryRecord(
+            run_id="smoke-01",
+            benchmark="physicianbench",
+            task_id="pb-02",
+            model_id="medgemma-2-26b-moe",
+            dua_restricted=True,
+            turns=[
+                TurnRecord(
+                    turn_index=0,
+                    role="assistant",
+                    content="Checked <script>alert(1)</script> note.",
+                    reasoning_content="Need renal labs before dosing.",
+                    tool_calls=[
+                        ToolCallRecord(
+                            name="fhir_get",
+                            arguments={"resource": "Observation"},
+                            response_status="200",
+                            response_payload='{"value": 1.2}',
+                        )
+                    ],
+                    input_tokens=100,
+                    output_tokens=20,
+                    reasoning_tokens=15,
+                    latency_ms=250.0,
+                )
+            ],
+            final_output="Recommend follow-up labs.",
+            total_input_tokens=100,
+            total_output_tokens=20,
+            total_reasoning_tokens=15,
+            total_latency_ms=250.0,
+            estimated_cost_usd=0.002,
+        )
+        grade = GradingResult(
+            run_id="smoke-01",
+            benchmark="physicianbench",
+            task_id="pb-02",
+            model_id="medgemma-2-26b-moe",
+            passed=False,
+            score=0.4,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            sink = LocalJsonlTraceSink(tmp / "traces")
+            sink.record_trajectory(traj)
+            sink.record_grade(grade, dua_restricted=True)
+
+            jsonl_path = tmp / "traces" / "physicianbench" / "smoke-01.jsonl"
+            grades_path = tmp / "traces" / "physicianbench" / "smoke-01.grades.jsonl"
+            html_path = tmp / "viewer.html"
+            export_traces_html([traj], html_path, grades={traj.trace_id: grade})
+            html_text = html_path.read_text(encoding="utf-8")
+
+            self.assertIn(traj.trace_id, html_text)
+            self.assertIn("DUA-RESTRICTED RECORD", html_text)
+            self.assertIn("fhir_get", html_text)
+            self.assertIn("FAIL (0.40)", html_text)
+            self.assertIn("15 reasoning", html_text)
+            self.assertNotIn("<script>alert(1)</script>", html_text)
+            self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", html_text)
+
+            # Reasoning tokens still show even when reasoning_content is hidden (None)
+            hidden_reas_traj = TrajectoryRecord(
+                run_id="smoke-01",
+                benchmark="healthbench_professional",
+                task_id="hb-01",
+                model_id="muse-spark-open",
+                turns=[
+                    TurnRecord(
+                        turn_index=0,
+                        role="assistant",
+                        content="Answer.",
+                        reasoning_content=None,
+                        input_tokens=50,
+                        output_tokens=10,
+                        reasoning_tokens=320,
+                    )
+                ],
+                final_output="Answer.",
+                total_input_tokens=50,
+                total_output_tokens=10,
+                total_reasoning_tokens=320,
+            )
+            hidden_html = tmp / "hidden_reas.html"
+            export_traces_html([hidden_reas_traj], hidden_html)
+            self.assertIn("320 reasoning", hidden_html.read_text(encoding="utf-8"))
+
+            cli_html = tmp / "cli_viewer.html"
+            exit_code = cli_main(
+                [
+                    "export-traces",
+                    "--input",
+                    str(jsonl_path),
+                    "--grades",
+                    str(grades_path),
+                    "--output",
+                    str(cli_html),
+                ]
+            )
+            self.assertEqual(exit_code, 0)
+            self.assertTrue(cli_html.is_file())
+            cli_html_text = cli_html.read_text(encoding="utf-8")
+            self.assertIn(traj.trace_id, cli_html_text)
+            self.assertIn("FAIL (0.40)", cli_html_text)
+
+
+class TestHealthBenchAdapterAndRunner(unittest.TestCase):
+    def _hb_path(self) -> Path:
+        repo_root = Path(__file__).resolve().parent.parent
+        return (
+            repo_root
+            / "data"
+            / "healthbench_professional"
+            / "healthbench_professional_eval.jsonl"
+        )
+
+    def test_convert_full_healthbench_professional_file(self) -> None:
+        hf_path = self._hb_path()
+        if not hf_path.is_file():
+            self.skipTest("HealthBench Professional dataset not present locally")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_path = Path(tmpdir) / "hb_simple_evals.jsonl"
+            count = convert_healthbench_professional_file(hf_path, out_path)
+            self.assertEqual(count, 525)
+
+            rows = [
+                json.loads(line)
+                for line in out_path.read_text(encoding="utf-8").splitlines()
+            ]
+            self.assertEqual(len(rows), 525)
+            total_rubrics = sum(len(r["rubrics"]) for r in rows)
+            self.assertEqual(total_rubrics, 1135)
+            for row in rows:
+                self.assertIn("prompt_id", row)
+                self.assertEqual(row["prompt"][-1]["role"], "user")
+                for rub in row["rubrics"]:
+                    self.assertIn("criterion", rub)
+                    self.assertIn("points", rub)
+                    self.assertEqual(rub["tags"], [])
+
+    @unittest.skipUnless(_HAS_YAML, "requires pyyaml (run via uv run pytest)")
+    def test_zdr_and_ollama_reasoning_payloads(self) -> None:
+        import yaml
+
+        repo_root = Path(__file__).resolve().parent.parent
+        models_yaml = repo_root / "configs" / "models.yaml"
+
+        # Every model must default to zdr_verified=False until live Phase 1 verification
+        raw_models = yaml.safe_load(models_yaml.read_text(encoding="utf-8"))["models"]
+        for entry in raw_models:
+            self.assertFalse(
+                entry.get("zdr_verified"),
+                f"Model {entry['id']!r} must keep zdr_verified=False before verification",
+            )
+
+        vercel_cfg = load_model_config(models_yaml, "deepseek-v4.1-flash-1214")
+        self.assertEqual(
+            build_extra_body(vercel_cfg),
+            {"providerOptions": {"gateway": {"zeroDataRetention": True}}},
+        )
+
+        # Ollama Cloud reasoning model must NOT receive OpenRouter-only extra_body["reasoning"]
+        ollama_cfg = load_model_config(models_yaml, "muse-spark-open")
+        self.assertEqual(build_extra_body(ollama_cfg), {})
+        self.assertEqual(ollama_cfg["decoding"]["reasoning_effort"], "medium")
+
+    @unittest.skipUnless(_HAS_YAML, "requires pyyaml (run via uv run pytest)")
+    def test_runner_checkpoint_resume_truncate_turns_and_batch_export(self) -> None:
+        repo_root = Path(__file__).resolve().parent.parent
+        hf_path = self._hb_path()
+        if not hf_path.is_file():
+            self.skipTest("HealthBench Professional dataset not present locally")
+
+        model_cfg = load_model_config(
+            repo_root / "configs" / "models.yaml", "deepseek-v4.1-flash-1214"
+        )
+        calls: list[dict] = []
+
+        def fake_chat(messages: list[dict[str, str]], meta: dict) -> dict:
+            self.assertEqual(messages[0]["role"], "system")
+            self.assertEqual(messages[0]["content"], OPENAI_SYSTEM_MESSAGE_API)
+            calls.append(meta)
+            return {
+                "content": "Concise clinical answer.",
+                "reasoning_content": "Internal clinical chain of thought.",
+                "input_tokens": 120,
+                "output_tokens": 25,
+                "reasoning_tokens": 18,
+                "latency_ms": 45.0,
+            }
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            runner = HealthBenchRunner(
+                runs_dir=tmp / "runs",
+                dataset_path=hf_path,
+                model_config=model_cfg,
+                chat_fn=fake_chat,
+            )
+            task_ids = runner.load_tasks(limit=3)
+            trajs = runner.run_matrix(
+                run_id="unit-hb",
+                task_ids=task_ids,
+                model_id="deepseek-v4.1-flash-1214",
+                resume=True,
+            )
+            self.assertEqual(len(trajs), 3)
+            self.assertEqual(len(calls), 3)
+            self.assertEqual(trajs[0].final_output, "Concise clinical answer.")
+            self.assertEqual(
+                trajs[0].system_prompt_hash,
+                hashlib.sha256(OPENAI_SYSTEM_MESSAGE_API.encode("utf-8")).hexdigest(),
+            )
+            # Input clinician messages + final assistant turn are both recorded
+            self.assertGreaterEqual(len(trajs[0].turns), 2)
+            self.assertEqual(trajs[0].turns[0].role, "user")
+            self.assertEqual(trajs[0].turns[-1].role, "assistant")
+            self.assertEqual(
+                trajs[0].turns[-1].reasoning_content,
+                "Internal clinical chain of thought.",
+            )
+            self.assertEqual(
+                calls[0]["extra_body"],
+                {"providerOptions": {"gateway": {"zeroDataRetention": True}}},
+            )
+
+            # Resuming with a smaller task subset returns ONLY the requested slice
+            # while keeping all 3 completed records on disk.
+            subset = runner.run_matrix(
+                run_id="unit-hb",
+                task_ids=task_ids[:1],
+                model_id="deepseek-v4.1-flash-1214",
+                resume=True,
+            )
+            self.assertEqual(len(subset), 1)
+            self.assertEqual(subset[0].task_id, task_ids[0])
+            self.assertEqual(
+                len(load_jsonl(runner.checkpoint_path("unit-hb", "deepseek-v4.1-flash-1214"))),
+                3,
+            )
+
+            # Re-running with resume=True skips all 3 already-completed tasks
+            resumed = runner.run_matrix(
+                run_id="unit-hb",
+                task_ids=task_ids,
+                model_id="deepseek-v4.1-flash-1214",
+                resume=True,
+            )
+            self.assertEqual(len(resumed), 3)
+            self.assertEqual(len(calls), 3)
+
+            # Re-running with resume=False truncates old JSONL instead of duplicating
+            rerun = runner.run_matrix(
+                run_id="unit-hb",
+                task_ids=task_ids,
+                model_id="deepseek-v4.1-flash-1214",
+                resume=False,
+            )
+            self.assertEqual(len(rerun), 3)
+            self.assertEqual(len(calls), 6)
+            jsonl_lines = (
+                runner.checkpoint_path("unit-hb", "deepseek-v4.1-flash-1214")
+                .read_text(encoding="utf-8")
+                .splitlines()
+            )
+            self.assertEqual(len(jsonl_lines), 3)
+
+            # Errored prior record is retried when resume=True AND compacted (no duplicate lines)
+            err_rec = TrajectoryRecord(
+                run_id="unit-err",
+                benchmark="healthbench_professional",
+                task_id=task_ids[0],
+                model_id="deepseek-v4.1-flash-1214",
+                error="429 rate limit",
+            )
+            err_ckpt = runner.checkpoint_path("unit-err", "deepseek-v4.1-flash-1214")
+            append_jsonl(err_ckpt, err_rec)
+            retried = runner.run_matrix(
+                run_id="unit-err",
+                task_ids=[task_ids[0]],
+                model_id="deepseek-v4.1-flash-1214",
+                resume=True,
+            )
+            self.assertEqual(len(retried), 1)
+            self.assertIsNone(retried[0].error)
+            self.assertEqual(len(load_jsonl(err_ckpt)), 1)
+
+            # Batch grading JSONL skips errored trajectories, deduplicates trace_ids,
+            # includes system message, and omits reasoning when reasoning_effort=None.
+            batch_path = tmp / "hb_batch.jsonl"
+            expected_rubrics = sum(
+                len(runner.tasks_by_id[tid]["rubrics"]) for tid in task_ids
+            )
+            noisy_trajs = [err_rec, *trajs, trajs[0]]
+            written = prepare_openai_batch_grading_jsonl(
+                noisy_trajs, runner.tasks_by_id, batch_path
+            )
+            self.assertEqual(written, expected_rubrics)
+            batch_lines = [
+                json.loads(line)
+                for line in batch_path.read_text(encoding="utf-8").splitlines()
+            ]
+            manifest = json.loads(
+                batch_path.with_suffix(".manifest.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(len(manifest), expected_rubrics)
+            seen_cids = set()
+            for item in batch_lines:
+                self.assertLessEqual(len(item["custom_id"]), 64)
+                self.assertNotIn(item["custom_id"], seen_cids)
+                seen_cids.add(item["custom_id"])
+                self.assertIn(item["custom_id"], manifest)
+                self.assertEqual(item["url"], "/v1/responses")
+                self.assertEqual(item["body"]["model"], "gpt-5.4-2026-03-05")
+                self.assertEqual(item["body"]["reasoning"]["effort"], "low")
+                self.assertIn(
+                    f"system: {OPENAI_SYSTEM_MESSAGE_API}",
+                    item["body"]["input"][0]["content"],
+                )
+
+            non_reasoning_batch = tmp / "hb_batch_non_reasoning.jsonl"
+            prepare_openai_batch_grading_jsonl(
+                trajs[:1],
+                runner.tasks_by_id,
+                non_reasoning_batch,
+                judge_model="gpt-4.1",
+                reasoning_effort=None,
+            )
+            first_item = json.loads(
+                non_reasoning_batch.read_text(encoding="utf-8").splitlines()[0]
+            )
+            self.assertNotIn("reasoning", first_item["body"])
+
+    def test_runner_error_capture_preflight_limit_and_openai_compat_guards(self) -> None:
+        hf_path = self._hb_path()
+        if not hf_path.is_file():
+            self.skipTest("HealthBench Professional dataset not present locally")
+
+        # limit=0 returns [], negative limit raises ValueError
+        self.assertEqual(load_healthbench_professional(hf_path, limit=0), [])
+        with self.assertRaises(ValueError):
+            load_healthbench_professional(hf_path, limit=-1)
+
+        model_cfg = {
+            "id": "test-model",
+            "enabled": True,
+            "provider": "vercel_ai_gateway",
+            "provider_route": "vercel/test/model",
+            "api_key_env": "TEST_API_KEY",
+            "base_url_env": "TEST_BASE_URL",
+            "decoding": {"temperature": 0.0, "max_output_tokens": 1024},
+            "pricing": {"input_per_1m": 1.0, "output_per_1m": 2.0},
+        }
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+
+            # Preflight catches empty model_config, mismatched model_id, and disabled model
+            empty_runner = HealthBenchRunner(runs_dir=tmp / "runs", dataset_path=hf_path)
+            with self.assertRaises(ValueError):
+                empty_runner.preflight_check(model_id="test-model")
+
+            mismatch_runner = HealthBenchRunner(
+                runs_dir=tmp / "runs",
+                dataset_path=hf_path,
+                model_config=model_cfg,
+                chat_fn=lambda m, meta: {"content": "ok"},
+            )
+            with self.assertRaises(ValueError):
+                mismatch_runner.preflight_check(model_id="wrong-model")
+
+            disabled_cfg = {**model_cfg, "enabled": False}
+            disabled_runner = HealthBenchRunner(
+                runs_dir=tmp / "runs",
+                dataset_path=hf_path,
+                model_config=disabled_cfg,
+                chat_fn=lambda m, meta: {"content": "ok"},
+            )
+            with self.assertRaises(ValueError):
+                disabled_runner.preflight_check(model_id="test-model")
+
+            # Exception on task 0 is recorded in TrajectoryRecord instead of aborting task 1
+            call_count = 0
+
+            def flaky_chat(messages: list[dict[str, str]], meta: dict) -> dict:
+                nonlocal call_count
+                call_count += 1
+                if call_count == 1:
+                    raise RuntimeError("boom on first task")
+                return {
+                    "content": "Valid answer.",
+                    "input_tokens": 1_000_000,
+                    "output_tokens": 500_000,
+                    "latency_ms": 10.0,
+                }
+
+            runner = HealthBenchRunner(
+                runs_dir=tmp / "runs",
+                dataset_path=hf_path,
+                model_config=model_cfg,
+                chat_fn=flaky_chat,
+            )
+            tids = runner.load_tasks(limit=2)
+            out = runner.run_matrix(run_id="err-test", task_ids=tids, model_id="test-model")
+            self.assertEqual(len(out), 2)
+            self.assertIn("RuntimeError: boom on first task", out[0].error or "")
+            self.assertIsNone(out[1].error)
+            self.assertAlmostEqual(out[1].estimated_cost_usd, 2.0)
+
+            # _call_openai_compat: dict details, None content retry, and max_retries=0
+            mock_client = mock.MagicMock()
+            bad_choice = types.SimpleNamespace(
+                finish_reason="length",
+                message=types.SimpleNamespace(content=None, model_extra={}),
+            )
+            good_choice = types.SimpleNamespace(
+                finish_reason="stop",
+                message=types.SimpleNamespace(content="Recovered answer.", model_extra={}),
+            )
+            good_usage = types.SimpleNamespace(
+                prompt_tokens=100,
+                completion_tokens=40,
+                completion_tokens_details={"reasoning_tokens": 25},
+                model_extra={"cost": 0.0123},
+            )
+            mock_client.chat.completions.create.side_effect = [
+                types.SimpleNamespace(choices=[bad_choice], usage=good_usage),
+                types.SimpleNamespace(choices=[good_choice], usage=good_usage),
+            ]
+            live_runner = HealthBenchRunner(
+                runs_dir=tmp / "runs",
+                dataset_path=hf_path,
+                model_config=model_cfg,
+                max_retries=1,
+                initial_backoff_seconds=0.0,
+                request_timeout=42.0,
+            )
+            live_runner._client = mock_client
+            if importlib.util.find_spec("openai") is not None:
+                res = live_runner._call_openai_compat(
+                    [{"role": "user", "content": "hi"}],
+                    {"wire_model": "test/model", "reasoning_effort": None, "extra_body": {}},
+                )
+                self.assertEqual(res["content"], "Recovered answer.")
+                self.assertEqual(res["reasoning_tokens"], 25)
+                self.assertAlmostEqual(res["estimated_cost_usd"], 0.0123)
+                self.assertEqual(mock_client.chat.completions.create.call_count, 2)
+
+                # Verify _get_client disables OpenAI SDK double-retries and sets timeout
+                live_runner._client = None
+                with (
+                    mock.patch.dict(
+                        os.environ,
+                        {"TEST_API_KEY": "k", "TEST_BASE_URL": "https://example.test/v1"},
+                    ),
+                    mock.patch("openai.OpenAI") as openai_cls,
+                ):
+                    live_runner._get_client()
+                    openai_cls.assert_called_once_with(
+                        api_key="k",
+                        base_url="https://example.test/v1",
+                        max_retries=0,
+                        timeout=42.0,
+                    )
+
+    def test_cli_smoke_test_dry_run_and_dotenv_autoload(self) -> None:
+        repo_root = Path(__file__).resolve().parent.parent
+        hf_path = self._hb_path()
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            (tmp / ".env").write_text("HC_EVAL_TEST_DOTENV_VAR=loaded_ok\n", encoding="utf-8")
+            os.environ.pop("HC_EVAL_TEST_DOTENV_VAR", None)
+            try:
+                _load_env_file(tmp)
+                self.assertEqual(os.environ.get("HC_EVAL_TEST_DOTENV_VAR"), "loaded_ok")
+            finally:
+                os.environ.pop("HC_EVAL_TEST_DOTENV_VAR", None)
+
+        if not _HAS_YAML or not hf_path.is_file():
+            return
+
+        exit_code = cli_main(
+            [
+                "--root",
+                str(repo_root),
+                "smoke-test",
+                "--benchmark",
+                "healthbench_professional",
+                "--model",
+                "deepseek-v4.1-flash-1214",
+                "--limit",
+                "5",
+                "--dry-run",
+            ]
+        )
+        self.assertEqual(exit_code, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,29 @@
+# Starter Docker Compose template for isolated HAPI FHIR EHR environments.
+# No images are pulled yet. Replace placeholder image names once Phase 0 access
+# is granted and Docker is installed.
+#
+# IMPORTANT: Both MedAgentBench and PhysicianBench perform write (POST) actions.
+# Always reset or recreate the FHIR container/database state between tasks and
+# between model runs to prevent cross-task contamination.
+
+services:
+  medagentbench-fhir:
+    image: jyxsu6/medagentbench:latest
+    container_name: hc-eval-medagentbench-fhir
+    ports:
+      - "8080:8080"
+    environment:
+      - HAPI_FHIR_DEFAULT_ENCODING=JSON
+    restart: "no"
+    # Note: Verified in external/MedAgentBench — POST actions are JSON-validated and
+    # mocked in Python (not sent to HAPI FHIR), so this container is read-only during eval.
+
+  physicianbench-fhir:
+    image: fhir-full:v1
+    platform: linux/amd64 # Runs via Rosetta 2 in OrbStack (Apple Silicon) or natively on x86_64 Linux VM
+    container_name: hc-eval-physicianbench-fhir
+    ports:
+      - "8081:8080"
+    restart: "no"
+    # Load image locally from data/physicianbench-fhir-v1.tar.gz (`docker load -i ...`).
+    # Never push Redivis images to any public or third-party container registry.

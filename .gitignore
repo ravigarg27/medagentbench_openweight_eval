@@ -1,0 +1,42 @@
+# Secrets & local environment
+.env
+.env.*
+!.env.example
+configs/litellm_config.yaml
+
+# Python / tooling artifacts
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
+
+# Cloned upstream benchmark repositories
+external/
+
+# Data, raw model trajectories, and DUA-sensitive outputs
+# WARNING: Never commit Stanford Redivis / PhysicianBench STARR-derived payloads,
+# raw FHIR responses, or unredacted trajectories containing patient data.
+data/*
+!data/README.md
+!data/.gitkeep
+runs/*
+!runs/.gitkeep
+traces/
+*.jsonl
+*.sqlite
+*.sqlite3
+*.db
+*.tar
+*.tar.gz
+
+# Generated reports & OS/editor noise
+reports/*
+!reports/.gitkeep
+.DS_Store
+.vscode/
+.idea/

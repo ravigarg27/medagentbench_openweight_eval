@@ -1,0 +1,78 @@
+# Core & Stretch Benchmark Configurations
+
+benchmarks:
+  medagentbench:
+    display_name: MedAgentBench
+    priority: 3_smoke_test_and_baseline
+    task_count: 300
+    execution_mode: docker_hapi_fhir
+    docker_image: jyxsu6/medagentbench:latest
+    fhir_url_env: MEDAGENTBENCH_FHIR_URL
+    fhir_reset_strategy: none_read_only_posts_mocked_in_task_py # Verified in external/MedAgentBench
+    harness_mode: official_verbatim # Text-parsed GET/POST/FINISH([...]) AgentBench loop (9 endpoints)
+    max_turns: 8 # Verified in configs/tasks/medagentbench.yaml (max_round: 8)
+    grader:
+      type: deterministic_code
+      reference: refsol.py # Must be downloaded separately from Stanford Box link in README.md
+      llm_judge_model: null
+    license: MIT
+    source: stanfordmlgroup/MedAgentBench
+    dua_restricted: false
+    allow_raw_trajectory_publish: false # Project policy: never publish raw trajectories
+
+  healthbench_professional:
+    display_name: HealthBench Professional
+    priority: 2_core
+    task_count: 525
+    execution_mode: stateless_api
+    fhir_url_env: null
+    fhir_reset_strategy: none
+    harness_mode: official_verbatim # simple-evals healthbench_eval.py + thin JSONL schema adapter
+    max_turns: 1 # Single completion of pre-filled multi-turn clinician conversation
+    grader:
+      type: llm_rubric
+      reference: openai/healthbench-professional
+      llm_judge_model: gpt-5.4-2026-03-05 # Verified in external/simple-evals/simple_evals.py
+      llm_judge_reasoning_effort: low
+      length_adjusted: true # Supply center & penalty_per_500_chars CLI flags
+    license: MIT
+    source: openai/healthbench-professional (Hugging Face)
+    dua_restricted: false
+    allow_raw_trajectory_publish: false # Project policy + OpenAI anti-contamination request
+
+  physicianbench:
+    display_name: PhysicianBench
+    priority: 1_primary
+    task_count: 100
+    checkpoint_count: 670
+    execution_mode: docker_redivis_fhir
+    docker_image: fhir-full:v1
+    docker_platform: linux/amd64
+    fhir_url_env: PHYSICIANBENCH_FHIR_URL
+    fhir_reset_strategy: fresh_container_per_task_via_run_task_py # Verified in scripts/run_task.py
+    harness_mode: official_verbatim # 14 registered tools (9 GET + 4 POST + write_file)
+    max_turns: 200 # Verified CLI default in scripts/run_task.py (MiniAgent class default: 30)
+    tool_output_truncation_chars: 10000 # Verified MAX_TOOL_OUTPUT_LEN in agent/mini_agent.py
+    grader:
+      type: hybrid_code_and_llm_rubric
+      reference: HealthRex/PhysicianBench
+      llm_judge_model: openai/gpt-5 # Verified default in utils/eval_helpers.py (ZDR/self-hosted only)
+    license: Apache-2.0 (code); Stanford Redivis DUA (data/image)
+    source: HealthRex/PhysicianBench + Stanford Redivis
+    dua_restricted: true
+    allow_raw_trajectory_publish: false # Strictly prohibited by Stanford Redivis DUA
+
+  actava_chi_bench:
+    display_name: "Actava χ-Bench (CHI-Bench)"
+    priority: optional_stretch
+    enabled: false
+    task_count: tbd
+    execution_mode: harbor_hub
+    harness_mode: official_verbatim
+    grader:
+      type: hybrid_contract_and_majority_vote_llm
+      llm_judge_model: claude-opus-4.7
+      votes: 3
+    license: Apache-2.0
+    dua_restricted: false
+    allow_raw_trajectory_publish: false

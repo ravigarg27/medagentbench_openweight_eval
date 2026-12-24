@@ -1,0 +1,83 @@
+# LiteLLM / OpenAI-compatible routing template for the 9-model "Fast & Clean" setup.
+# Copy to configs/litellm_config.yaml after populating .env.
+#
+# IMPORTANT: For Vercel AI Gateway requests on DUA-restricted PhysicianBench,
+# always pass extra_body: {providerOptions: {gateway: {zeroDataRetention: true}}}
+# (handled automatically by our runner).
+
+model_list:
+  # --- Vercel Token Pass Plus ($20/mo, blanket ZDR) ---
+  - model_name: kimi-k3.1-pro
+    litellm_params:
+      model: openai/moonshotai/kimi-k3.1-pro
+      api_base: os.environ/VERCEL_AI_GATEWAY_BASE_URL
+      api_key: os.environ/VERCEL_AI_GATEWAY_API_KEY
+
+  - model_name: deepseek-v4.1-flash-1214
+    litellm_params:
+      model: openai/deepseek/deepseek-v4.1-flash-1214
+      api_base: os.environ/VERCEL_AI_GATEWAY_BASE_URL
+      api_key: os.environ/VERCEL_AI_GATEWAY_API_KEY
+
+  # --- Ollama Cloud Pro ($20/mo -> $60 blanket-ZDR credits) ---
+  - model_name: glm-5.4
+    litellm_params:
+      model: openai/glm-5.4
+      api_base: os.environ/OLLAMA_CLOUD_BASE_URL
+      api_key: os.environ/OLLAMA_API_KEY
+
+  - model_name: muse-spark-open
+    litellm_params:
+      model: openai/muse-spark-open
+      api_base: os.environ/OLLAMA_CLOUD_BASE_URL
+      api_key: os.environ/OLLAMA_API_KEY
+
+  # --- Vercel AI Gateway PAYG (0% markup + free per-request ZDR) ---
+  - model_name: mistral-5-flash
+    litellm_params:
+      model: openai/mistral/mistral-5-flash
+      api_base: os.environ/VERCEL_AI_GATEWAY_BASE_URL
+      api_key: os.environ/VERCEL_AI_GATEWAY_API_KEY
+
+  - model_name: inkling-2-small
+    litellm_params:
+      model: openai/thinkingmachines/inkling-2-small
+      api_base: os.environ/VERCEL_AI_GATEWAY_BASE_URL
+      api_key: os.environ/VERCEL_AI_GATEWAY_API_KEY
+
+  - model_name: gemma-4-26b-a4b
+    litellm_params:
+      model: openai/google/gemma-4-26b-a4b-it
+      api_base: os.environ/VERCEL_AI_GATEWAY_BASE_URL
+      api_key: os.environ/VERCEL_AI_GATEWAY_API_KEY
+
+  - model_name: qwen4-35b-a3b
+    litellm_params:
+      model: openai/alibaba/qwen4-35b-a3b
+      api_base: os.environ/VERCEL_AI_GATEWAY_BASE_URL
+      api_key: os.environ/VERCEL_AI_GATEWAY_API_KEY
+
+  # --- Self-Hosted GPU VM (vLLM) ---
+  - model_name: medgemma-2-26b-moe
+    litellm_params:
+      model: openai/medgemma-2-26b-moe
+      api_base: os.environ/LOCAL_OPENAI_BASE_URL
+      api_key: "local-unused"
+
+  # --- Judges ---
+  - model_name: gpt-5.4-judge
+    litellm_params:
+      model: openai/openai/gpt-5.4-2026-03-05
+      api_base: os.environ/VERCEL_AI_GATEWAY_BASE_URL
+      api_key: os.environ/VERCEL_AI_GATEWAY_API_KEY
+
+  - model_name: gpt-5-judge
+    litellm_params:
+      model: openai/openai/gpt-5
+      api_base: os.environ/VERCEL_AI_GATEWAY_BASE_URL
+      api_key: os.environ/VERCEL_AI_GATEWAY_API_KEY
+
+litellm_settings:
+  drop_params: false # Fail loudly if a provider rejects a locked parameter
+  num_retries: 3
+  request_timeout: 180

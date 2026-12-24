@@ -1,0 +1,100 @@
+# Experiment Protocol & Locked Evaluation Settings (Open-Weights-Only, "Fast & Clean")
+# Flip `status` to `locked` after Phase 1 smoke-test verification, slug pinning,
+# and cost-gate confirmation.
+
+protocol_version: "0.3.0-open-weights-fast-clean"
+status: pre_phase_1_pending_verification
+
+study_scope:
+  open_weights_models_count: 9
+  proprietary_models: cited_published_references_only
+  estimated_total_usd_k1: 123 # ~$63 open models/subs + ~$54 judges (w/ HB Batch) + ~$6 GPU VM
+
+execution_order: # Cheapest to most expensive
+  - medagentbench
+  - healthbench_professional
+  - physicianbench
+
+decoding_defaults:
+  temperature: 0.0 # Override per model in configs/models.yaml only if unsupported/discouraged
+  reasoning_effort_default: medium # For tunable reasoning models (Muse Spark Open, etc.)
+  max_output_tokens: 16384
+  on_prem_primary_precision: bf16_or_fp8 # Quantized Q4/Q8 runs belong in separate edge appendix
+  record_reasoning_tokens: true
+
+grading_optimization:
+  healthbench_use_openai_batch_api: true # 50% off (MIT-licensed, non-DUA), ordered per task for caching
+  physicianbench_parallel_fhir_containers: 4 # Saturate A100 80GB VM during MedGemma 2 runs
+
+smoke_test:
+  task_counts:
+    medagentbench: 15
+    healthbench_professional: 15
+    physicianbench: 5
+  models:
+    - deepseek-v4.1-flash-1214
+    - medgemma-2-26b-moe
+  cost_gate_required_before_phase_2: true
+
+replicates:
+  medagentbench: 1
+  healthbench_professional: 1
+  physicianbench: 1 # Stage 1: k=1 across all 9 open-weights models
+  physicianbench_top_k_replicates: # Stage 2: two-stage pass^3 reliability
+    enabled: true
+    top_models_count: 4
+    k: 3
+    selection_basis: "Top 2 open frontier/challengers + MedGemma 2 26B MoE + Gemma 4 26B A4B"
+
+retry_policy:
+  max_retries: 3
+  initial_backoff_seconds: 2.0
+  backoff_multiplier: 2.0
+  reset_fhir_before_retry: true
+
+checkpointing:
+  runs_dir: runs
+  format: jsonl
+  flush_every_task: true
+  resume_on_restart: true
+
+tracing:
+  primary_store: runs # Master JSONL recordings saved locally before anything else
+  viewer: langfuse_lite # Options: langfuse_lite | inspect_ai | offline_html | none
+  enforce_localhost_for_dua: true # Block non-local hosts for PhysicianBench
+  offline_html_export_dir: traces # Output folder for `hc-eval export-traces`
+
+statistics:
+  confidence_level: 0.95
+  primary_proportion_ci: wilson
+  paired_binary_test: mcnemar_exact
+  bootstrap_resamples: 10000
+
+failure_audit:
+  template_path: audits/failure_audit_template.csv
+  allow_secondary_tags: true
+  stratified_sample_size_per_benchmark: 30 # 60 failed cases total: 30 PhysicianBench + 30 MedAgentBench
+  total_target_failures: 60
+  stratify_across_tiers:
+    - open_frontier
+    - dec_2026_challenger
+    - on_prem
+  clinician_spot_check: optional_mit_benchmarks_only_unless_redivis_registered
+  categories:
+    - clinical_knowledge_gap
+    - safety_or_critical_omission
+    - fhir_tool_schema_error
+    - incomplete_chart_retrieval
+    - looping_or_premature_stop
+
+rq5_judge_validity:
+  enabled: true
+  benchmark: healthbench_professional
+  healthbench_slice_size: 50
+  extend_to_physicianbench: true
+  physicianbench_slice_size: 25
+  reference_judge: gpt-5.4-2026-03-05
+  candidate_open_judge: tbd # Select best open-weights model after Stage 1 results
+  metrics:
+    - cohens_kappa
+    - spearman_rank_correlation
