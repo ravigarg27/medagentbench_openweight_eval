@@ -1,10 +1,10 @@
 # MedAgentBench: Literature Review, Version Comparison, and Native Tool-Use Analysis
 
 > **Compiled:** December 24, 2026  
-> **Scope:** Consolidated synthesis of three research threads supporting the `healthcare_ai_eval` project:
-> 1. **MedAgentBench Repository, Frontier Lab Results & Recent Citations** ([conversation](conversation://00db1270-17a4-454b-9858-3f74c156777a))
-> 2. **Comparing Version Differences (v1, v2, v3 & Med-ART) vs. Local Experiments** ([conversation](conversation://74ba0982-65a0-41f4-b18e-3ec11a7b6bc3))
-> 3. **Native Tool Use, Strict Grading & Experimental Methodology Comparison** ([conversation](conversation://3728b12e-6b9f-4b72-92ae-373a0f3ed795))
+> **Scope:** Consolidated synthesis of three MedAgentBench research threads:
+> 1. **MedAgentBench Repository, Frontier Lab Results & Recent Citations**
+> 2. **Comparing Version Differences (v1, v2, v3 & Med-ART) vs. Local Experiments**
+> 3. **Native Tool Use, Strict Grading & Experimental Methodology Comparison**
 
 ---
 
@@ -151,12 +151,11 @@ By contrast, our **MedAgentBench** experiments faithfully replicate Stanford's *
 
 ---
 
-## 6. Takeaways & Implications for `healthcare_ai_eval`
+## 6. Takeaways & Implications for This MedAgentBench Evaluation
 
 1. **Always disclose harness parity when citing lab numbers:** Do not directly compare our strict `official_verbatim` `refsol.py` MedAgentBench scores (e.g., `gemma-4-26b-a4b` at 47.0%–47.7%, `gemini-4-neon` at 67.7%, `inkling-2-small` at 67.3%, `kimi-k3.1-pro` at 66.7%) against Google's 81.3%/86.3% or Anthropic's 91%/92.3% without flagging that those labs used native tool calling and unpublished adapters/graders.
-2. **Independent validation of our RQ3 findings:** Our audit finding that **57.9%** of strict failures are `FINISH` formatting errors, **0/9 models** pass the broken `route` tasks, and **80.3%** of substantive failures are harness/schema issues aligns directly with MedicalSphere.ai's 2026 frontier audits (60%–79% format-only failures) and Centific's v1/v2 forensic audit.
-3. **Why moving to `HealthBench Professional` & `PhysicianBench` is the right next step:** Because MedAgentBench v1 embeds explicit dosing rules in short 8-turn prompts and suffers from text-command serialization noise, clinical knowledge explains only **0.5%** of substantive failures. Running **HealthBench Professional** (525 physician-rubric conversations) and **PhysicianBench** (100 long-horizon native-tool FHIR workflows, 670 checkpoints) directly tests true clinical reasoning, native tool orchestration, and safety.
-4. **Optional extensions if we want deeper FHIR agent coverage:**
+2. **Independent validation of our failure findings:** Our audit finding that **57.9%** of strict failures are `FINISH` formatting errors, **0/10 runs** pass the broken `route` tasks, and **80.2%** of substantive failures are harness/schema issues aligns directly with MedicalSphere.ai's 2026 frontier audits (60%–79% format-only failures) and Centific's v1/v2 forensic audit.
+3. **Optional future MedAgentBench extensions:**
    * **Native-tool ablation on MedAgentBench:** Wrapping the 9 FHIR endpoints + `finish` as typed native tool calls (translating back to `refsol.py` format) would directly quantify the text-command vs. native-tool gap (e.g., explaining the 47.7% vs. 81.3% Gemma 4 26B gap).
    * **Public FHIR reasoning expansion:** Add Centific's public 120-task [`Med-ART`](https://huggingface.co/datasets/CentificResearchLab/Med-ART_Clinical_Agent_EHR_Dataset) dataset, or construct a v3-style balanced evaluation by combining v1 + `ericoericochen/medagentbenchv2` with a frozen scenario clock (`v2-T1` fix), patched `route` assertions, and stratified action/no-action reporting.
-   * **Reliability & safety checks:** Incorporate multi-run action stability (`pass^k` / order-level consistency, per `arXiv:2609.13582`) and EHR-grounded judge verification (per `arXiv:2611.33012`) in Phase 3–4 analyses.
+   * **Reliability & safety checks:** Incorporate multi-run action stability (`pass^k` / order-level consistency, per `arXiv:2609.13582`) and EHR-grounded judge verification (per `arXiv:2611.33012`).

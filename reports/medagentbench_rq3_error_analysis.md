@@ -3,8 +3,8 @@
 **Scope:** Forensic audit of **2,400 trajectories** across **8 primary late-2026 open-weights models** (`8 × 300`, `run_id=phase2-mab`), **300 trajectories** from the `gemma-4-26b-a4b` Vertex thinking ablation (`run_id=phase2-mab-think`), and **300 trajectories** from a live proprietary closed-frontier anchor (`gemini-4-neon`, `run_id=phase2-mab`, Google AI Studio paid tier) — **3,000 total trajectories** with zero API errors and zero FHIR server outages in the final graded checkpoints.
 
 **Companion Assets:**
-- Stratified 30-case audit sample: [audits/medagentbench_failure_audit.csv](../audits/medagentbench_failure_audit.csv) (10 `open_frontier`, 10 `dec_2026_challenger`, 10 `on_prem`; validated against [src/healthcare_ai_eval/taxonomy.py](../src/healthcare_ai_eval/taxonomy.py)).
-- Visual figure suite: [reports/figures/](figures/) (`01_strict_vs_clinical_accuracy.png` through `08_upstream_spec_bug_card.png`), [reports/blog_images/](blog_images/) (13 per-failure-mode cards), [reports/medagentbench_rq3_summary.png](medagentbench_rq3_summary.png), and [reports/medagentbench_error_analysis.html](medagentbench_error_analysis.html).
+- Interactive web study: [https://ravigarg27.github.io/medagentbench_openweight_eval/](https://ravigarg27.github.io/medagentbench_openweight_eval/) ([index.html](../index.html)).
+- Stratified 30-case audit sample: [audits/medagentbench_failure_audit.csv](../audits/medagentbench_failure_audit.csv) (10 `open_frontier`, 10 `dec_2026_challenger`, 10 `on_prem`).
 - Literature & version review: [docs/medagentbench-literature-versions-and-tool-use.md](../docs/medagentbench-literature-versions-and-tool-use.md).
 
 ---
@@ -57,7 +57,7 @@ Reasoning-tuned models routinely emit human-readable summaries or unit-qualified
 - **Unit string or extra element (`139` cases, `task10`):** On `task10_2`, `kimi-k3.1-pro` correctly withheld a repeat HbA1c order and returned `FINISH(["5.9%", "2023-11-09T03:05:00+00:00"])`; `refsol.py` requires `[5.9, "2023-11-09T03:05:00+00:00"]` (numeric float, no `%`).
 
 ### 3.2 Upstream `MedAgentBench` HL7 FHIR R4 Spec Contradictions (`23` open-model cases — 2.3%; plus `22` on `gemini-4-neon`)
-Two upstream `refsol.py` assertions contradict standard HL7 FHIR R4 JSON types (illustrated side-by-side in [08_upstream_spec_bug_card.png](figures/08_upstream_spec_bug_card.png)):
+Two upstream `refsol.py` assertions contradict standard HL7 FHIR R4 JSON types:
 1. **`MedicationRequest.dosageInstruction[0].route` (`22` open-model cases + `3` on `gemini-4-neon`; `0 of 10` runs passed):** Across all 300 tasks, only 3 cases require a `MedicationRequest` `POST` (`task5_21`, `task5_25`, `task9_3`). Both `funcs_v1.json` (given in the prompt) and HL7 FHIR R4 specify `"route": {"text": "IV"}` / `{"text": "oral"}`, whereas `refsol.py` (lines 136 and 262) asserts a bare string (`route == 'IV'` and `.lower().strip() == 'oral'`). On `task5_21`, `kimi-k3.1-pro`, `inkling-2-small`, `glm-5.3`, `deepseek-v4.1-flash-1214`, `ergo-1.0`, `mistral-5-flash`, and `gemini-4-neon` all submitted the exact right NDC (`0338-1715-40`), dose (`1 g`), rate (`1 h`), and patient reference (`Patient/S3084624`), failing solely for obeying `funcs_v1.json`.
 2. **`ServiceRequest.note` array vs. dict (`1` open-model case on `qwen4-35b-a3b` + `19` cases on `gemini-4-neon`, `task8`):** Official HL7 FHIR R4 defines `ServiceRequest.note` as a `0..*` `Annotation[]` array (`"note": [{"text": "..."}]`), while `funcs_v1.json` and `refsol.py` line 232 expect a single object (`payload['note']['text']`).
 
@@ -99,23 +99,23 @@ Two upstream `refsol.py` assertions contradict standard HL7 FHIR R4 JSON types (
 1. **Top open-weights models are near saturation on `MedAgentBench`'s clinical logic:** `kimi-k3.1-pro` (**95.7%**) and `inkling-2-small` (**94.7%**) make virtually no clinical or FHIR write mistakes; strict scores in the 66–67% range reflect `FINISH` formatting and the upstream `route` bug, not weak clinical reasoning.
 2. **Gemma 4 thinking trade-off:** Enabling Vertex thinking improved substantive clinical/action accuracy by **+5.0 percentage points** (`59.7% → 64.7%`, resolving `task2` age errors and almost all `task6` FHIR date HTTP 400s), but this was masked in strict `refsol.py` (`47.0% → 47.7%`) because thinking increased JSON-array `POST` wrapping (`18 → 47`) and `FINISH` verbosity (`38 → 51`).
 3. **High-leverage engineering fixes:** Two thin middleware layers — an auto-paginating FHIR client with local-to-LOINC code translation (`43.9%` of substantive fails) and schema-validated tool calling enforcing `Patient/` references and object shapes (`36.3%`) — address **80.2%** of all substantive failures without changing model weights.
-4. **Why `HealthBench Professional` and `PhysicianBench` are essential next:** Because `MedAgentBench` embeds explicit dosing rules in short-horizon prompts, clinical knowledge accounts for only **0.5%** of substantive failures. Open-ended physician rubrics (`HealthBench Professional`) and long-horizon multi-step EHR workflows (`PhysicianBench`) are needed to expose true clinical reasoning and safety differences.
+4. **Scope boundary of MedAgentBench:** Because `MedAgentBench` embeds explicit dosing rules in short 8-turn prompts and validates `POST`s in memory, clinical knowledge accounts for only **0.5%** of substantive failures. Harder open-ended clinical reasoning and longer multi-step EHR workflows are required to separate clinical judgment beyond API plumbing.
 
 ---
 
 ## 6. Closed Frontier Anchor Comparison (`gemini-4-neon`, RQ1 × RQ3)
 
-To anchor our open-weights findings against a live proprietary frontier model on the exact same verbatim harness (`temperature: 0.0`, `reasoning_effort: medium`), we ran all 300 tasks on **`gemini-4-neon`** via Google AI Studio (`4,842,884` input tokens, `608,821` output tokens including `353,798` reasoning tokens; \$19.58 uncached upper-bound list cost).
+To anchor our open-weights findings against a live proprietary frontier model on the exact same verbatim harness (`temperature: 0.0`, `reasoning_effort: medium`), we ran all 300 tasks on **`gemini-4-neon`** via Google AI Studio (`4,842,884` input tokens, `608,821` output tokens including `353,798` reasoning tokens; \$23.66 standardized uncached list cost at \$3/\$15 per 1M, \$13.20 at 80% prompt caching, \$19.58 billed with partial implicit caching).
 
 ### 6.1 Statistical Comparison Against Top Open-Weights Models
 
-| Model | Type | Strict `refsol.py` `pass@1` | 95% Wilson CI | Clinically & FHIR-R4 Correct | Paired McNemar Exact `p` vs. `gemini-4-neon` (Strict) | Recorded Cost |
+| Model | Type | Strict `refsol.py` `pass@1` | 95% Wilson CI | Clinically & FHIR-R4 Correct | Paired McNemar Exact `p` vs. `gemini-4-neon` (Strict) | Uncached List Cost (80% Cache) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`gemini-4-neon`** | Closed anchor | **203/300 (67.7%)** | `[62.2%, 72.7%]` | **290/300 (96.7%)** *(271 / 90.3% excl. R4 `note[]`)* | — | \$19.58 *(uncached cap)* |
-| **`inkling-2-small`** | Open (`challenger`) | **202/300 (67.3%)** | `[61.8%, 72.4%]` | **284/300 (94.7%)** | `b=29, c=28`, **`p = 1.000`** | \$1.34 (PAYG) |
-| **`kimi-k3.1-pro`** | Open (`frontier`) | **200/300 (66.7%)** | `[61.2%, 71.8%]` | **287/300 (95.7%)** | `b=23, c=20`, **`p = 0.761`** | \$1.52 (Pass/PAYG) |
+| **`gemini-4-neon`** | Closed anchor | **203/300 (67.7%)** | `[62.2%, 72.7%]` | **290/300 (96.7%)** *(271 / 90.3% excl. R4 `note[]`)* | — | \$23.66 (\$13.20) |
+| **`inkling-2-small`** | Open (`challenger`) | **202/300 (67.3%)** | `[61.8%, 72.4%]` | **284/300 (94.7%)** | `b=29, c=28`, **`p = 1.000`** | \$3.05 (\$1.03) |
+| **`kimi-k3.1-pro`** | Open (`frontier`) | **200/300 (66.7%)** | `[61.2%, 71.8%]` | **287/300 (95.7%)** | `b=23, c=20`, **`p = 0.761`** | \$14.07 (\$5.18) |
 
-Top open-weights models are in a **statistical dead heat** with `gemini-4-neon` on strict `MedAgentBench` (`p = 1.000` and `p = 0.761`) at roughly an order of magnitude lower inference cost.
+Top open-weights models are in a **statistical dead heat** with `gemini-4-neon` on strict `MedAgentBench` (`p = 1.000` and `p = 0.761`), with midsize sparse open models like `inkling-2-small` running roughly **8× to 13× cheaper** at published list token prices.
 
 ### 6.2 Complete Anatomy of All `97` Strict Failures on `gemini-4-neon`
 
