@@ -273,6 +273,22 @@ class OpenAICompatChatClient:
             except openai.APIStatusError as exc:
                 if exc.status_code in RETRYABLE_STATUS_CODES and attempt < self.max_retries:
                     wait = self.initial_backoff_seconds * (self.backoff_multiplier**attempt)
+                    if exc.status_code == 429 and self.initial_backoff_seconds > 0:
+                        retry_after = None
+                        resp_obj = getattr(exc, "response", None)
+                        headers = getattr(resp_obj, "headers", None)
+                        if headers is not None:
+                            raw_ra = headers.get("retry-after")
+                            if raw_ra is not None:
+                                try:
+                                    retry_after = min(float(raw_ra) + 1.0, 120.0)
+                                except (TypeError, ValueError):
+                                    retry_after = None
+                        wait = (
+                            retry_after
+                            if retry_after is not None
+                            else max(wait, 15.0 * (self.backoff_multiplier**attempt))
+                        )
                     time.sleep(wait)
                     continue
                 raise

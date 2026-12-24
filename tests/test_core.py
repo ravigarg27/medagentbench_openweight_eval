@@ -1642,6 +1642,37 @@ class TestMedAgentBenchRunnerAndGrader(unittest.TestCase):
         self.assertEqual(out["reasoning_tokens"], 277)
         self.assertEqual(out["output_tokens"], 280)
 
+        # Verify HTTP 429 honors Retry-After header and uses >= 15s floor otherwise
+        if importlib.util.find_spec("openai") is not None and _HAS_HTTPX:
+            import httpx
+            import openai
+
+            req = httpx.Request("POST", "https://example.test/v1/chat/completions")
+            r429_ra = httpx.Response(429, headers={"retry-after": "23"}, request=req)
+            r429_plain = httpx.Response(429, request=req)
+            seq = [
+                openai.RateLimitError("429", response=r429_ra, body=None),
+                openai.RateLimitError("429", response=r429_plain, body=None),
+                fake_resp,
+            ]
+
+            def flaky_create(**kw):
+                item = seq.pop(0)
+                if isinstance(item, Exception):
+                    raise item
+                return item
+
+            client._client = types.SimpleNamespace(
+                chat=types.SimpleNamespace(completions=types.SimpleNamespace(create=flaky_create))
+            )
+            sleeps: list[float] = []
+            with mock.patch("healthcare_ai_eval.llm_client.time.sleep", side_effect=sleeps.append):
+                client.call(
+                    [{"role": "user", "content": "hi"}],
+                    {"wire_model": "gemini-4-neon", "reasoning_effort": "medium", "extra_body": {}},
+                )
+            self.assertEqual(sleeps, [24.0, 30.0])
+
 
 if __name__ == "__main__":
     unittest.main()
