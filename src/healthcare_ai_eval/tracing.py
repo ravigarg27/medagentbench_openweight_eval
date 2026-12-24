@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import html
 import json
+import os
+import urllib.request
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
 from healthcare_ai_eval.schemas import (
@@ -73,29 +76,277 @@ class LocalJsonlTraceSink(TraceSink):
             handle.flush()
 
 
-class LangfuseTraceSink(TraceSink):
-    """Stub sink ready to connect to a private local `langfuse-lite` server.
+def verify_langfuse_server(host: str, *, timeout: float = 3.0) -> bool:
+    """Return True if a local/target Langfuse server responds on HTTP."""
+    base = host.rstrip("/")
+    for suffix in ("/api/public/health", "/"):
+        try:
+            req = urllib.request.Request(f"{base}{suffix}", method="GET")
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                if int(getattr(resp, "status", 0)) < 500:
+                    return True
+        except Exception:
+            continue
+    return False
 
+
+class LangfuseTraceSink(TraceSink):
+    """Live Langfuse v5 / `langfuse-lite` trace sink with strict localhost DUA guard.
+
+    Mirrors completed trajectories (root agent span + per-turn generation spans +
+    per-tool spans) and decoupled grades (scores attached to the exact same
+    deterministic OTel trace ID) to a local `langfuse-lite` server (`http://localhost:3000`).
     Enforces a strict localhost-only check whenever `dua_restricted=True` so
     protected hospital records are never accidentally sent to an external cloud.
     """
 
-    def __init__(self, host: str = "http://localhost:3000") -> None:
-        self.host = host
+    def __init__(
+        self,
+        host: str | None = None,
+        *,
+        public_key: str | None = None,
+        secret_key: str | None = None,
+        client: Any | None = None,
+        flush_each: bool = True,
+    ) -> None:
+        self.host = (
+            host
+            or os.environ.get("LANGFUSE_BASE_URL")
+            or os.environ.get("LANGFUSE_HOST")
+            or "http://localhost:3000"
+        )
+        self.public_key = (
+            public_key or os.environ.get("LANGFUSE_PUBLIC_KEY") or "pk-lf-local"
+        )
+        self.secret_key = (
+            secret_key or os.environ.get("LANGFUSE_SECRET_KEY") or "sk-lf-local"
+        )
+        self._client = client
+        self.flush_each = flush_each
+
+    def _get_client(self) -> Any:
+        if self._client is not None:
+            return self._client
+        try:
+            from langfuse import Langfuse
+        except ImportError as exc:
+            raise ImportError(
+                "Langfuse SDK is not installed. Run `uv sync --extra observability`."
+            ) from exc
+        self._client = Langfuse(
+            public_key=self.public_key,
+            secret_key=self.secret_key,
+            base_url=self.host,
+        )
+        return self._client
+
+    def _langfuse_trace_id(self, client: Any, receipt_trace_id: str) -> str:
+        return str(client.create_trace_id(seed=receipt_trace_id))
 
     def record_trajectory(self, trajectory: TrajectoryRecord) -> None:
         validate_local_host(self.host, dua_restricted=trajectory.dua_restricted)
-        raise NotImplementedError(
-            "Install `observability` extras and wire Langfuse client to stream "
-            f"trace {trajectory.trace_id!r} to {self.host}."
-        )
+        client = self._get_client()
+        lf_trace_id = self._langfuse_trace_id(client, trajectory.trace_id)
+
+        first_input = trajectory.turns[0].content if trajectory.turns else ""
+        root_metadata: dict[str, Any] = {
+            "receipt_trace_id": trajectory.trace_id,
+            "run_id": trajectory.run_id,
+            "benchmark": trajectory.benchmark,
+            "task_id": trajectory.task_id,
+            "model_id": trajectory.model_id,
+            "replicate": trajectory.replicate,
+            "specialty": trajectory.specialty,
+            "provider_route": trajectory.provider_route,
+            "checkpoint_id": trajectory.checkpoint_id,
+            "serving_precision": trajectory.serving_precision,
+            "system_prompt_hash": trajectory.system_prompt_hash,
+            "dua_restricted": trajectory.dua_restricted,
+            "total_input_tokens": trajectory.total_input_tokens,
+            "total_output_tokens": trajectory.total_output_tokens,
+            "total_reasoning_tokens": trajectory.total_reasoning_tokens,
+            "total_latency_ms": trajectory.total_latency_ms,
+            "estimated_cost_usd": trajectory.estimated_cost_usd,
+        }
+        tags = [trajectory.benchmark, trajectory.model_id, f"run:{trajectory.run_id}"]
+        if trajectory.specialty:
+            tags.append(f"specialty:{trajectory.specialty}")
+        if trajectory.dua_restricted:
+            tags.append("dua_restricted")
+
+        try:
+            from langfuse import propagate_attributes
+        except ImportError:
+            propagate_attributes = None
+
+        trace_name = f"{trajectory.benchmark}/{trajectory.task_id}"
+        session_id = f"{trajectory.benchmark}:{trajectory.run_id}"
+
+        def _is_prompt_context_turn(idx: int, turn_role: str) -> bool:
+            if turn_role == "user":
+                return True
+            turn = trajectory.turns[idx]
+            # Multi-turn HealthBench prompts include historical assistant turns with zero
+            # token/latency/tool telemetry; treat them as conversation context, not generations.
+            is_final = idx == len(trajectory.turns) - 1
+            return (
+                not is_final
+                and turn.input_tokens == 0
+                and turn.output_tokens == 0
+                and turn.reasoning_tokens == 0
+                and turn.latency_ms == 0.0
+                and not turn.tool_calls
+                and turn.reasoning_content is None
+            )
+
+        def _emit_spans() -> None:
+            root_kwargs: dict[str, Any] = {
+                "trace_context": {"trace_id": lf_trace_id},
+                "name": trace_name,
+                "as_type": "agent",
+                "input": first_input,
+                "output": trajectory.final_output,
+                "metadata": root_metadata,
+                "level": "ERROR" if trajectory.error else "DEFAULT",
+                "status_message": trajectory.error,
+            }
+            if trajectory.estimated_cost_usd > 0:
+                root_kwargs["cost_details"] = {"total": trajectory.estimated_cost_usd}
+
+            with client.start_as_current_observation(**root_kwargs):
+                context_messages: list[dict[str, str]] = []
+                for idx, turn in enumerate(trajectory.turns):
+                    if _is_prompt_context_turn(idx, turn.role):
+                        context_messages.append({"role": turn.role, "content": turn.content})
+                        continue
+                    # OpenAI `output_tokens` already includes `reasoning_tokens`; pass explicit
+                    # `total` (and non-overlapping visible `output`) so Langfuse never double-counts.
+                    usage_details: dict[str, int] = {
+                        "input": turn.input_tokens,
+                        "total": turn.input_tokens + turn.output_tokens,
+                    }
+                    if turn.reasoning_tokens > 0 and turn.output_tokens >= turn.reasoning_tokens:
+                        usage_details["output"] = turn.output_tokens - turn.reasoning_tokens
+                        usage_details["reasoning"] = turn.reasoning_tokens
+                    else:
+                        usage_details["output"] = turn.output_tokens
+                        if turn.reasoning_tokens > 0:
+                            usage_details["reasoning"] = turn.reasoning_tokens
+
+                    gen_meta: dict[str, Any] = {
+                        "turn_index": turn.turn_index,
+                        "role": turn.role,
+                        "latency_ms": turn.latency_ms,
+                    }
+                    if turn.reasoning_content:
+                        gen_meta["reasoning_content"] = turn.reasoning_content
+                    gen_input: Any = (
+                        context_messages[-1]["content"]
+                        if len(context_messages) == 1
+                        else list(context_messages)
+                        if context_messages
+                        else None
+                    )
+                    with client.start_as_current_observation(
+                        name=f"turn-{turn.turn_index + 1}-{turn.role}",
+                        as_type="generation",
+                        model=trajectory.checkpoint_id or trajectory.model_id,
+                        model_parameters=trajectory.decoding or None,
+                        input=gen_input,
+                        output=turn.content,
+                        usage_details=usage_details,
+                        metadata=gen_meta,
+                    ):
+                        for tc in turn.tool_calls:
+                            tool_obs = client.start_observation(
+                                name=tc.name,
+                                as_type="tool",
+                                input=tc.arguments,
+                                output=tc.response_payload,
+                                level="ERROR" if tc.error else "DEFAULT",
+                                status_message=tc.error,
+                                metadata={
+                                    "response_status": tc.response_status,
+                                    "latency_ms": tc.latency_ms,
+                                },
+                            )
+                            tool_obs.end()
+                    context_messages.append({"role": turn.role, "content": turn.content})
+
+        if propagate_attributes is not None:
+            with propagate_attributes(
+                session_id=session_id,
+                tags=tags,
+                trace_name=trace_name,
+                metadata={
+                    "benchmark": trajectory.benchmark,
+                    "model_id": trajectory.model_id,
+                    "run_id": trajectory.run_id,
+                    "task_id": trajectory.task_id,
+                },
+            ):
+                _emit_spans()
+        else:
+            _emit_spans()
+
+        if self.flush_each:
+            client.flush()
 
     def record_grade(self, result: GradingResult, *, dua_restricted: bool = False) -> None:
         validate_local_host(self.host, dua_restricted=dua_restricted)
-        raise NotImplementedError(
-            "Install `observability` extras and wire Langfuse scoring to attach "
-            f"grade for trace {result.trace_id!r} at {self.host}."
+        client = self._get_client()
+        lf_trace_id = self._langfuse_trace_id(client, result.trace_id)
+
+        comment = None
+        if isinstance(result.details, Mapping):
+            status = result.details.get("status")
+            if status:
+                comment = str(status)
+
+        passed_name = f"{result.benchmark}_passed"
+        client.create_score(
+            score_id=f"{lf_trace_id}:{passed_name}",
+            name=passed_name,
+            value=1.0 if result.passed else 0.0,
+            trace_id=lf_trace_id,
+            data_type="BOOLEAN",
+            comment=comment,
+            metadata=result.details or None,
         )
+        score_name = f"{result.benchmark}_score"
+        client.create_score(
+            score_id=f"{lf_trace_id}:{score_name}",
+            name=score_name,
+            value=float(result.score),
+            trace_id=lf_trace_id,
+            data_type="NUMERIC",
+            metadata={
+                "grader_type": result.grader_type,
+                "judge_model": result.judge_model,
+                "receipt_trace_id": result.trace_id,
+            },
+        )
+        if result.length_adjusted_score is not None:
+            la_name = f"{result.benchmark}_length_adjusted"
+            client.create_score(
+                score_id=f"{lf_trace_id}:{la_name}",
+                name=la_name,
+                value=float(result.length_adjusted_score),
+                trace_id=lf_trace_id,
+                data_type="NUMERIC",
+            )
+        if self.flush_each:
+            client.flush()
+
+    def flush(self) -> None:
+        if self._client is not None:
+            self._client.flush()
+
+    def shutdown(self) -> None:
+        if self._client is not None:
+            self._client.flush()
+            if hasattr(self._client, "shutdown"):
+                self._client.shutdown()
 
 
 def _format_tool_call(name: str, args: dict[str, object], status: str | None, payload: str | None, error: str | None) -> str:

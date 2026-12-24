@@ -38,7 +38,11 @@ from healthcare_ai_eval.runners.medagentbench import (
     verify_fhir_server,
 )
 from healthcare_ai_eval.schemas import load_grades_jsonl, load_jsonl
-from healthcare_ai_eval.tracing import export_traces_html
+from healthcare_ai_eval.tracing import (
+    LangfuseTraceSink,
+    export_traces_html,
+    verify_langfuse_server,
+)
 
 REQUIRED_FILES = (
     "open-weights-healthcare-ai-eval-plan.md",
@@ -70,6 +74,7 @@ REQUIRED_DIRS = (
 
 
 def _cmd_status(root: Path) -> int:
+    _load_env_file(root)
     print(f"Workspace: {root}")
     missing = 0
 
@@ -113,7 +118,17 @@ def _cmd_status(root: Path) -> int:
         f"  {'[OK]' if mab_refsol else '[PENDING]':9s} "
         "MedAgentBench refsol.py (deterministic grader)"
     )
+    lf_host = (
+        os.environ.get("LANGFUSE_BASE_URL")
+        or os.environ.get("LANGFUSE_HOST")
+        or "http://localhost:3000"
+    )
+    lf_ok = verify_langfuse_server(lf_host, timeout=1.5)
     print(f"  {'[OK]' if hb_data else '[PENDING]':9s} HealthBench Professional JSONL")
+    print(
+        f"  {'[OK]' if lf_ok else '[PENDING]':9s} "
+        f"langfuse-lite trace viewer ({lf_host})"
+    )
 
     if missing:
         print(f"\nStatus: {missing} scaffold item(s) missing.")
@@ -174,6 +189,22 @@ def _print_common_plan(
     print(f"  Env URL ({base_url_env}): {'OK' if url_ok else 'MISSING'}")
 
 
+def _build_langfuse_sink(
+    args: argparse.Namespace,
+    *,
+    dua_restricted: bool = False,
+) -> LangfuseTraceSink | None:
+    """Create a LangfuseTraceSink when `--langfuse` is requested, enforcing DUA localhost rules."""
+    if not getattr(args, "langfuse", False):
+        return None
+    sink = LangfuseTraceSink(host=getattr(args, "langfuse_host", None))
+    if dua_restricted:
+        from healthcare_ai_eval.tracing import validate_local_host
+
+        validate_local_host(sink.host, dua_restricted=True)
+    return sink
+
+
 def _run_medagentbench(
     args: argparse.Namespace,
     *,
@@ -220,6 +251,14 @@ def _run_medagentbench(
     print(f"  FHIR funcs:    {len(funcs)} endpoint(s) ({func_path.name})")
     print(f"  FHIR URL:      {fhir_url}")
     print(f"  refsol.py:     {'OK' if refsol_path else 'MISSING (needed for grading)'}")
+    trace_sink = _build_langfuse_sink(args, dua_restricted=False)
+    lf_ok = True
+    if trace_sink is not None:
+        lf_ok = verify_langfuse_server(trace_sink.host, timeout=2.0)
+        print(
+            f"  Langfuse:      {trace_sink.host} "
+            f"({'OK' if lf_ok else 'UNREACHABLE — run `uvx langfuse-lite serve`'})"
+        )
 
     if dry_run:
         fhir_ok = verify_fhir_server(fhir_url, timeout=3.0)
@@ -227,24 +266,39 @@ def _run_medagentbench(
         print("\nDry run complete — zero API calls made.")
         return 0
 
+    if trace_sink is not None and not lf_ok:
+        print(
+            f"Error: --langfuse requested but Langfuse is unreachable at {trace_sink.host}. "
+            "Start it with `uvx langfuse-lite serve` or omit `--langfuse`.",
+            file=sys.stderr,
+        )
+        return 1
+
     runner = MedAgentBenchRunner(
         runs_dir=root / "runs",
         data_path=data_path,
         func_path=func_path,
         fhir_api_base=fhir_url,
         model_config=model_cfg,
+        trace_sink=trace_sink,
     )
     task_ids = runner.load_tasks(limit=limit, stratified=stratified)
-    trajectories = runner.run_matrix(
-        run_id=run_id,
-        task_ids=task_ids,
-        model_id=args.model,
-        replicates=1,
-        zdr_verified=bool(model_cfg.get("zdr_verified", False)),
-        resume=resume,
-    )
+    try:
+        trajectories = runner.run_matrix(
+            run_id=run_id,
+            task_ids=task_ids,
+            model_id=args.model,
+            replicates=1,
+            zdr_verified=bool(model_cfg.get("zdr_verified", False)),
+            resume=resume,
+        )
+    finally:
+        if trace_sink is not None:
+            trace_sink.shutdown()
     out_jsonl = runner.checkpoint_path(run_id, args.model)
     print(f"\nCompleted {len(trajectories)} trajectory(ies) -> {out_jsonl}")
+    if trace_sink is not None:
+        print(f"Mirrored traces to Langfuse -> {trace_sink.host}")
 
     if args.export_html:
         html_path = root / "traces" / "medagentbench" / f"{run_id}__{args.model}.html"
@@ -280,27 +334,50 @@ def _run_healthbench(
         model_cfg=model_cfg,
     )
     print(f"  Tasks loaded:  {len(rows)} ({total_rubrics} total rubric items)")
+    trace_sink = _build_langfuse_sink(args, dua_restricted=False)
+    lf_ok = True
+    if trace_sink is not None:
+        lf_ok = verify_langfuse_server(trace_sink.host, timeout=2.0)
+        print(
+            f"  Langfuse:      {trace_sink.host} "
+            f"({'OK' if lf_ok else 'UNREACHABLE — run `uvx langfuse-lite serve`'})"
+        )
 
     if dry_run:
         print("\nDry run complete — zero API calls made.")
         return 0
 
+    if trace_sink is not None and not lf_ok:
+        print(
+            f"Error: --langfuse requested but Langfuse is unreachable at {trace_sink.host}. "
+            "Start it with `uvx langfuse-lite serve` or omit `--langfuse`.",
+            file=sys.stderr,
+        )
+        return 1
+
     runner = HealthBenchRunner(
         runs_dir=root / "runs",
         dataset_path=dataset_path,
         model_config=model_cfg,
+        trace_sink=trace_sink,
     )
     task_ids = runner.load_tasks(limit=limit)
-    trajectories = runner.run_matrix(
-        run_id=run_id,
-        task_ids=task_ids,
-        model_id=args.model,
-        replicates=1,
-        zdr_verified=bool(model_cfg.get("zdr_verified", False)),
-        resume=resume,
-    )
+    try:
+        trajectories = runner.run_matrix(
+            run_id=run_id,
+            task_ids=task_ids,
+            model_id=args.model,
+            replicates=1,
+            zdr_verified=bool(model_cfg.get("zdr_verified", False)),
+            resume=resume,
+        )
+    finally:
+        if trace_sink is not None:
+            trace_sink.shutdown()
     out_jsonl = runner.checkpoint_path(run_id, args.model)
     print(f"\nCompleted {len(trajectories)} trajectory(ies) -> {out_jsonl}")
+    if trace_sink is not None:
+        print(f"Mirrored traces to Langfuse -> {trace_sink.host}")
 
     if args.export_html:
         html_path = (
@@ -446,6 +523,26 @@ def _cmd_grade(args: argparse.Namespace) -> int:
         return 1
     summary = summarize_medagentbench_grades(raw_trajectories, results)
 
+    any_dua = any(t.dua_restricted for t in raw_trajectories)
+    trace_sink = _build_langfuse_sink(args, dua_restricted=any_dua)
+    if trace_sink is not None:
+        if not verify_langfuse_server(trace_sink.host, timeout=2.0):
+            print(
+                f"Error: --langfuse requested but Langfuse is unreachable at {trace_sink.host}. "
+                "Start it with `uvx langfuse-lite serve` or omit `--langfuse`.",
+                file=sys.stderr,
+            )
+            return 1
+        dua_by_id = {t.trace_id: t.dua_restricted for t in raw_trajectories}
+        try:
+            for res in results:
+                trace_sink.record_grade(
+                    res, dua_restricted=dua_by_id.get(res.trace_id, any_dua)
+                )
+        finally:
+            trace_sink.shutdown()
+        print(f"Mirrored {len(results)} grade score(s) to Langfuse -> {trace_sink.host}")
+
     ci_lo, ci_hi = summary["wilson_ci_95"]
     print(f"Graded {summary['total_tasks']} MedAgentBench task(s) -> {output_path}")
     print(
@@ -464,6 +561,57 @@ def _cmd_grade(args: argparse.Namespace) -> int:
             f"    {cat:7s} {stats['passed']:2d}/{stats['total']:2d} "
             f"({stats['pass_at_1'] * 100:5.1f}%)"
         )
+    return 0
+
+
+def _cmd_push_traces(args: argparse.Namespace) -> int:
+    root = args.root.resolve()
+    _load_env_file(root)
+    input_path = args.input.resolve()
+    if not input_path.is_file():
+        print(f"Error: input file not found: {input_path}", file=sys.stderr)
+        return 1
+
+    trajectories = load_jsonl(input_path, deduplicate=True)
+    grades_map = None
+    if args.grades is not None:
+        grades_path = args.grades.resolve()
+        if not grades_path.is_file():
+            print(f"Error: grades file not found: {grades_path}", file=sys.stderr)
+            return 1
+        grades_map = load_grades_jsonl(grades_path)
+
+    any_dua = any(t.dua_restricted for t in trajectories)
+    sink = LangfuseTraceSink(host=args.host, flush_each=False)
+    if any_dua:
+        from healthcare_ai_eval.tracing import validate_local_host
+
+        validate_local_host(sink.host, dua_restricted=True)
+
+    if not args.skip_health_check and not verify_langfuse_server(sink.host, timeout=3.0):
+        print(
+            f"Error: Langfuse server unreachable at {sink.host}. "
+            "Start local viewer with `uvx langfuse-lite serve`.",
+            file=sys.stderr,
+        )
+        return 1
+
+    try:
+        for traj in trajectories:
+            sink.record_trajectory(traj)
+        grade_count = 0
+        if grades_map:
+            dua_by_id = {t.trace_id: t.dua_restricted for t in trajectories}
+            for res in grades_map.values():
+                sink.record_grade(
+                    res, dua_restricted=dua_by_id.get(res.trace_id, any_dua)
+                )
+                grade_count += 1
+    finally:
+        sink.shutdown()
+    print(
+        f"Pushed {len(trajectories)} trace(s) and {grade_count} grade(s) to {sink.host}"
+    )
     return 0
 
 
@@ -530,6 +678,16 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Write an offline HTML trace viewer to traces/<benchmark>/ after completion.",
     )
+    smoke_parser.add_argument(
+        "--langfuse",
+        action="store_true",
+        help="Mirror completed trajectories live to local langfuse-lite (http://localhost:3000).",
+    )
+    smoke_parser.add_argument(
+        "--langfuse-host",
+        default=None,
+        help="Optional override for Langfuse base URL (defaults to LANGFUSE_BASE_URL / localhost).",
+    )
 
     conv_parser = sub.add_parser(
         "convert-healthbench",
@@ -564,6 +722,8 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--fhir-url", default=None)
     run_parser.add_argument("--dry-run", action="store_true")
     run_parser.add_argument("--export-html", action="store_true")
+    run_parser.add_argument("--langfuse", action="store_true")
+    run_parser.add_argument("--langfuse-host", default=None)
 
     grade_parser = sub.add_parser(
         "grade",
@@ -599,6 +759,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Skip live FHIR /metadata reachability check before grading (offline task1 only).",
     )
+    grade_parser.add_argument(
+        "--langfuse",
+        action="store_true",
+        help="Also attach computed pass/fail scores to matching traces in local langfuse-lite.",
+    )
+    grade_parser.add_argument("--langfuse-host", default=None)
 
     sub.add_parser("audit", help="Phase 4: summarize failure taxonomy audit CSV (stub).")
     sub.add_parser("report", help="Phase 5: generate cross-benchmark scorecards (stub).")
@@ -624,6 +790,33 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help="Optional path to a saved *.grades.jsonl file to attach pass/fail badges.",
+    )
+
+    push_parser = sub.add_parser(
+        "push-traces",
+        help="Push saved JSONL trajectories (and optional grades) to local langfuse-lite.",
+    )
+    push_parser.add_argument(
+        "--input",
+        type=Path,
+        required=True,
+        help="Path to a saved runs/<benchmark>/*.jsonl trajectory file.",
+    )
+    push_parser.add_argument(
+        "--grades",
+        type=Path,
+        default=None,
+        help="Optional path to a saved *.grades.jsonl file to attach pass/fail scores.",
+    )
+    push_parser.add_argument(
+        "--host",
+        default=None,
+        help="Langfuse base URL (defaults to LANGFUSE_BASE_URL / http://localhost:3000).",
+    )
+    push_parser.add_argument(
+        "--skip-health-check",
+        action="store_true",
+        help="Skip HTTP reachability check before pushing traces.",
     )
     return parser
 
@@ -656,6 +849,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             "Phase 5",
             "Aggregate scorecards into reports/ (never publish raw DUA-restricted payloads).",
         )
+    if args.command == "push-traces":
+        return _cmd_push_traces(args)
     if args.command == "export-traces":
         input_path = args.input.resolve()
         if not input_path.is_file():

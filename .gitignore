@@ -27,6 +27,7 @@ data/*
 runs/*
 !runs/.gitkeep
 traces/
+.langfuse/
 *.jsonl
 *.sqlite
 *.sqlite3

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from pathlib import Path
@@ -11,6 +12,12 @@ from healthcare_ai_eval.schemas import TrajectoryRecord, append_jsonl, load_json
 
 if TYPE_CHECKING:
     from healthcare_ai_eval.tracing import TraceSink
+
+
+def _validate_path_segment(label: str, value: str) -> None:
+    """Reject empty or path-traversal values used in checkpoint filenames."""
+    if not value or "/" in value or "\\" in value or ".." in value:
+        raise ValueError(f"Invalid {label} for checkpoint filename: {value!r}")
 
 
 class BaseBenchmarkRunner(ABC):
@@ -25,6 +32,8 @@ class BaseBenchmarkRunner(ABC):
 
     def checkpoint_path(self, run_id: str, model_id: str) -> Path:
         """Default JSONL path for a (benchmark, run_id, model_id) slice."""
+        _validate_path_segment("run_id", run_id)
+        _validate_path_segment("model_id", model_id)
         return self.runs_dir / self.benchmark_name / f"{run_id}__{model_id}.jsonl"
 
     @abstractmethod
@@ -118,7 +127,16 @@ class BaseBenchmarkRunner(ABC):
                     )
                 append_jsonl(path, record)
                 if self.trace_sink is not None:
-                    self.trace_sink.record_trajectory(record)
+                    try:
+                        self.trace_sink.record_trajectory(record)
+                    except PermissionError:
+                        raise
+                    except Exception as sink_exc:
+                        print(
+                            f"Warning: trace_sink failed for {record.trace_id} "
+                            f"(JSONL checkpoint saved safely): {sink_exc}",
+                            file=sys.stderr,
+                        )
                 latest_by_key[key] = record
                 if record.error is None:
                     completed_keys.add(key)
