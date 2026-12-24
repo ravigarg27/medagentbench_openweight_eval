@@ -293,6 +293,34 @@ models:
     zdr_verified: false # Self-hosted GPU VM; flip to true once local VM isolation is verified
     notes: "Not hosted on Vercel or Ollama Cloud. Published MedAgentBench anchor: 86.3%."
 
+  # --- Optional Live Closed Frontier Anchor: Google AI Studio Paid Tier ---
+  - id: gemini-4-neon
+    display_name: Gemini 4 Neon
+    lab: Google DeepMind
+    tier: closed_frontier_anchor
+    enabled: true
+    status: pinned
+    provider: google_ai_studio
+    billing_bucket: google_ai_pro_credits
+    api_key_env: GEMINI_API_KEY
+    base_url_env: GEMINI_BASE_URL
+    provider_route: google_ai_studio/gemini-4-neon
+    checkpoint_id: gemini-4-neon
+    pricing:
+      input_per_1m: 3.00
+      cached_input_per_1m: 0.30
+      output_per_1m: 15.00
+    params_total: proprietary
+    params_active: proprietary
+    precision: api_proprietary
+    decoding:
+      temperature: 0.0
+      reasoning_effort: medium
+      max_output_tokens: 16384
+    zdr_mode: paid_api_no_training
+    zdr_verified: false # Paid AI Studio tier opts out of training; verify formal ZDR before DUA runs
+    notes: "Live proprietary frontier anchor run on Google AI Pro monthly API credits."
+
 # Cited proprietary reference anchors (NOT re-run in this open-weights-only study)
 published_references:
   - name: GPT-5.5

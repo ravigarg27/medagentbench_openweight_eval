@@ -1600,6 +1600,48 @@ class TestMedAgentBenchRunnerAndGrader(unittest.TestCase):
             ckpt = runner.checkpoint_path("outage", "m1")
             self.assertFalse(ckpt.exists())
 
+    def test_gemini_openai_compat_thinking_token_inference_and_prefix(self) -> None:
+        from healthcare_ai_eval.llm_client import OpenAICompatChatClient, strip_route_prefix
+
+        self.assertEqual(strip_route_prefix("google_ai_studio/gemini-4-neon"), "gemini-4-neon")
+
+        fake_resp = types.SimpleNamespace(
+            choices=[
+                types.SimpleNamespace(
+                    finish_reason="stop",
+                    message=types.SimpleNamespace(content="40", model_extra={}),
+                )
+            ],
+            usage=types.SimpleNamespace(
+                prompt_tokens=98,
+                completion_tokens=3,
+                total_tokens=378,
+                prompt_tokens_details=None,
+                completion_tokens_details=None,
+            ),
+        )
+        fake_client = types.SimpleNamespace(
+            chat=types.SimpleNamespace(
+                completions=types.SimpleNamespace(create=lambda **kw: fake_resp)
+            )
+        )
+        client = OpenAICompatChatClient(
+            {
+                "id": "gemini-4-neon",
+                "provider": "google_ai_studio",
+                "provider_route": "google_ai_studio/gemini-4-neon",
+                "decoding": {"temperature": 0.0, "reasoning_effort": "medium"},
+            }
+        )
+        client._client = fake_client
+        out = client.call(
+            [{"role": "user", "content": "hi"}],
+            {"wire_model": "gemini-4-neon", "reasoning_effort": "medium", "extra_body": {}},
+        )
+        self.assertEqual(out["input_tokens"], 98)
+        self.assertEqual(out["reasoning_tokens"], 277)
+        self.assertEqual(out["output_tokens"], 280)
+
 
 if __name__ == "__main__":
     unittest.main()

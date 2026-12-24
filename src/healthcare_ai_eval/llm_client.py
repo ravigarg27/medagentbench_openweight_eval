@@ -27,8 +27,8 @@ def load_model_config(models_yaml: Path, model_id: str) -> dict[str, Any]:
 
 
 def strip_route_prefix(provider_route: str) -> str:
-    """Convert `vercel/owner/model`, `ollama_cloud/model`, or `local/model` to wire model ID."""
-    for prefix in ("vercel/", "ollama_cloud/", "local/"):
+    """Strip routing prefixes (`vercel/`, `ollama_cloud/`, `google_ai_studio/`, `local/`)."""
+    for prefix in ("vercel/", "ollama_cloud/", "google_ai_studio/", "local/"):
         if provider_route.startswith(prefix):
             return provider_route[len(prefix) :]
     return provider_route
@@ -287,10 +287,16 @@ class OpenAICompatChatClient:
         usage = getattr(response, "usage", None)
         in_tok = int(get_field(usage, "prompt_tokens", 0))
         out_tok = int(get_field(usage, "completion_tokens", 0))
+        total_tok = int(get_field(usage, "total_tokens", 0))
         prompt_details = get_field(usage, "prompt_tokens_details", None)
         cached_in_tok = int(get_field(prompt_details, "cached_tokens", 0))
         details = get_field(usage, "completion_tokens_details", None)
         reas_tok = int(get_field(details, "reasoning_tokens", 0))
+        if reas_tok == 0 and total_tok > in_tok + out_tok:
+            # Google Gemini's OpenAI-compatible endpoint omits completion_tokens_details and
+            # reports hidden thinking tokens only inside total_tokens.
+            reas_tok = total_tok - in_tok - out_tok
+            out_tok += reas_tok
         usage_cost = get_field(usage, "cost", None)
         if usage_cost is None:
             usage_cost = get_field(usage, "total_cost", None)
