@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import os
 import time
 from collections.abc import Callable, Mapping
@@ -33,11 +34,37 @@ def strip_route_prefix(provider_route: str) -> str:
     return provider_route
 
 
+def _deep_merge_dicts(
+    base: Mapping[str, Any], override: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Return a new dict recursively merging `override` into `base` without mutating inputs."""
+    merged: dict[str, Any] = {}
+    for key, val in base.items():
+        merged[key] = (
+            _deep_merge_dicts(val, {}) if isinstance(val, Mapping) else copy.deepcopy(val)
+        )
+    for key, val in override.items():
+        existing = merged.get(key)
+        if isinstance(existing, Mapping) and isinstance(val, Mapping):
+            merged[key] = _deep_merge_dicts(existing, val)
+        elif isinstance(val, Mapping):
+            merged[key] = _deep_merge_dicts(val, {})
+        else:
+            merged[key] = copy.deepcopy(val)
+    return merged
+
+
 def build_extra_body(model_config: Mapping[str, Any]) -> dict[str, Any]:
-    """Construct provider-specific `extra_body` options (e.g. Vercel per-request ZDR)."""
+    """Construct provider-specific `extra_body` options (e.g. Vercel ZDR + providerOptions)."""
     extra: dict[str, Any] = {}
+    configured_extra = model_config.get("extra_body")
+    if isinstance(configured_extra, Mapping):
+        extra = _deep_merge_dicts(extra, configured_extra)
     if model_config.get("provider") == "vercel_ai_gateway":
-        extra["providerOptions"] = {"gateway": {"zeroDataRetention": True}}
+        # Always enforce per-request ZDR for Vercel AI Gateway regardless of model overrides.
+        extra = _deep_merge_dicts(
+            extra, {"providerOptions": {"gateway": {"zeroDataRetention": True}}}
+        )
     return extra
 
 

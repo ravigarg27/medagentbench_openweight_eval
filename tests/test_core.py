@@ -72,6 +72,7 @@ from healthcare_ai_eval.tracing import (
 )
 
 _HAS_YAML = importlib.util.find_spec("yaml") is not None
+_HAS_HTTPX = importlib.util.find_spec("httpx") is not None
 
 
 class TestSchemas(unittest.TestCase):
@@ -754,6 +755,29 @@ class TestHealthBenchAdapterAndRunner(unittest.TestCase):
         self.assertEqual(
             build_extra_body(vercel_cfg),
             {"providerOptions": {"gateway": {"zeroDataRetention": True}}},
+        )
+
+        # Gemma 4 merges Vertex thinking kwargs + provider pinning while preserving ZDR
+        gemma_cfg = load_model_config(models_yaml, "gemma-4-26b-a4b")
+        self.assertEqual(
+            build_extra_body(gemma_cfg),
+            {
+                "providerOptions": {
+                    "gateway": {"zeroDataRetention": True, "only": ["vertex"]},
+                    "vertex": {"chat_template_kwargs": {"enable_thinking": True}},
+                }
+            },
+        )
+        # Hard invariant: Vercel ZDR cannot be overridden to False by model extra_body
+        self.assertTrue(
+            build_extra_body(
+                {
+                    "provider": "vercel_ai_gateway",
+                    "extra_body": {
+                        "providerOptions": {"gateway": {"zeroDataRetention": False}}
+                    },
+                }
+            )["providerOptions"]["gateway"]["zeroDataRetention"]
         )
 
         # Ollama Cloud reasoning model must NOT receive OpenRouter-only extra_body["reasoning"]
@@ -1467,6 +1491,114 @@ class TestMedAgentBenchRunnerAndGrader(unittest.TestCase):
                 max_consecutive_fatal_errors=0,
             )
             self.assertEqual(len(out_off), 10)
+
+    def test_build_extra_body_deep_copies_nested_lists_and_enforces_zdr(self) -> None:
+        cfg = {
+            "provider": "vercel_ai_gateway",
+            "extra_body": {
+                "providerOptions": {
+                    "gateway": {
+                        "only": ["fireworks", "nebius"],
+                        "zeroDataRetention": False,
+                    }
+                }
+            },
+        }
+        extra = build_extra_body(cfg)
+        self.assertEqual(
+            extra,
+            {
+                "providerOptions": {
+                    "gateway": {
+                        "only": ["fireworks", "nebius"],
+                        "zeroDataRetention": True,
+                    }
+                }
+            },
+        )
+        # Mutating returned nested list must not mutate the source model_config
+        extra["providerOptions"]["gateway"]["only"].append("modal")
+        self.assertEqual(
+            cfg["extra_body"]["providerOptions"]["gateway"]["only"],
+            ["fireworks", "nebius"],
+        )
+
+    @unittest.skipUnless(_HAS_HTTPX, "requires httpx (run via uv run pytest)")
+    def test_send_fhir_get_request_classifies_transport_vs_http_status_errors(self) -> None:
+        import httpx
+
+        from healthcare_ai_eval.runners.medagentbench import send_fhir_get_request
+
+        req = httpx.Request("GET", "http://localhost:8080/fhir/Observation?code=MG")
+        resp_400 = httpx.Response(400, request=req)
+        http_err = httpx.HTTPStatusError("400 Bad Request", request=req, response=resp_400)
+
+        with mock.patch("httpx.get", side_effect=http_err):
+            res_400 = send_fhir_get_request(str(req.url))
+        self.assertIn("error", res_400)
+        self.assertFalse(res_400.get("connection_error", False))
+
+        with mock.patch("httpx.get", side_effect=httpx.ConnectTimeout("timed out", request=req)):
+            res_timeout = send_fhir_get_request(str(req.url))
+        self.assertIn("error", res_timeout)
+        self.assertTrue(res_timeout.get("connection_error"))
+
+    def test_medagentbench_aborts_immediately_on_mid_run_fhir_outage(self) -> None:
+        from healthcare_ai_eval.runners.medagentbench import FhirServerUnreachableError
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            data_path = tmp / "tasks.json"
+            func_path = tmp / "funcs.json"
+            data_path.write_text(
+                json.dumps(
+                    [
+                        {"id": "task1_1", "context": "", "instruction": "Find patient A"},
+                        {"id": "task1_2", "context": "", "instruction": "Find patient B"},
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            func_path.write_text(
+                json.dumps([{"name": "GET Patient", "description": "Find patient"}]),
+                encoding="utf-8",
+            )
+
+            calls = 0
+
+            def fake_chat(messages: list[dict[str, str]], meta: dict) -> dict:
+                nonlocal calls
+                calls += 1
+                return {
+                    "content": "GET http://localhost:8080/fhir/Patient?family=A",
+                    "input_tokens": 10,
+                    "output_tokens": 5,
+                    "latency_ms": 1.0,
+                }
+
+            def downed_fhir(url: str) -> dict:
+                return {"error": "Connection refused", "connection_error": True}
+
+            runner = MedAgentBenchRunner(
+                runs_dir=tmp / "runs",
+                data_path=data_path,
+                func_path=func_path,
+                fhir_api_base="http://localhost:8080/fhir/",
+                model_config={"id": "m1", "provider": "vercel_ai_gateway"},
+                chat_fn=fake_chat,
+                fhir_get_fn=downed_fhir,
+            )
+            runner.load_tasks()
+            with self.assertRaises(FhirServerUnreachableError):
+                runner.run_matrix(
+                    run_id="outage",
+                    task_ids=["task1_1", "task1_2"],
+                    model_id="m1",
+                )
+            # Aborted on task1_1 round 1 — never looped to task1_2 or saved a fake record
+            self.assertEqual(calls, 1)
+            ckpt = runner.checkpoint_path("outage", "m1")
+            self.assertFalse(ckpt.exists())
 
 
 if __name__ == "__main__":

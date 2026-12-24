@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections import defaultdict
@@ -70,6 +71,12 @@ def normalize_fhir_api_base(url: str) -> str:
     return cleaned.rstrip("/") + "/"
 
 
+class FhirServerUnreachableError(ConnectionError):
+    """Raised when the local HAPI FHIR server stops responding mid-run."""
+
+    abort_run = True
+
+
 def send_fhir_get_request(
     url: str,
     params: Mapping[str, Any] | None = None,
@@ -77,12 +84,19 @@ def send_fhir_get_request(
     *,
     timeout: float = 30.0,
 ) -> FhirGetResult:
-    """Send an HTTP GET request matching `external/MedAgentBench/.../utils.py`."""
+    """Send an HTTP GET request matching `external/MedAgentBench/.../utils.py`.
+
+    Returns `{"error": ..., "connection_error": True}` on transport/connection failures
+    so callers can distinguish a downed FHIR container from model-induced HTTP 4xx errors.
+    """
     try:
         import httpx
 
-        resp = httpx.get(url, params=params, headers=headers, timeout=timeout)
-        resp.raise_for_status()
+        try:
+            resp = httpx.get(url, params=params, headers=headers, timeout=timeout)
+            resp.raise_for_status()
+        except httpx.TransportError as exc:
+            return {"error": str(exc), "connection_error": True}
         content_type = resp.headers.get("Content-Type", "")
         return {
             "status_code": resp.status_code,
@@ -107,6 +121,10 @@ def send_fhir_get_request(
                     "status_code": status,
                     "data": json.loads(body) if content_type == "application/json" else body,
                 }
+        except urllib.error.HTTPError as exc:
+            return {"error": str(exc)}
+        except (urllib.error.URLError, ConnectionError) as exc:
+            return {"error": str(exc), "connection_error": True}
         except Exception as exc:
             return {"error": str(exc)}
     except Exception as exc:
@@ -397,6 +415,18 @@ class MedAgentBenchRunner(BaseBenchmarkRunner):
                     )
                 else:
                     err_str = str(get_res.get("error", "Unknown GET error"))
+                    if get_res.get("connection_error") and not verify_fhir_server(
+                        self.fhir_api_base,
+                        fhir_get_fn=self.fhir_get_fn,
+                        timeout=min(self.fhir_timeout, 10.0),
+                    ):
+                        raise FhirServerUnreachableError(
+                            f"MedAgentBench HAPI FHIR server became unreachable mid-run "
+                            f"at {self.fhir_api_base} during {task_id}: {err_str}. "
+                            "Restart OrbStack/Docker (`docker compose -f "
+                            "infra/docker-compose.fhir.yml up -d medagentbench-fhir`) "
+                            "and re-run with --resume."
+                        )
                     tool_calls.append(
                         ToolCallRecord(
                             name="GET",

@@ -142,6 +142,10 @@ class BaseBenchmarkRunner(ABC):
                         replicate=replicate,
                     )
                 except Exception as exc:
+                    if getattr(exc, "abort_run", False):
+                        if needs_compaction and latest_by_key:
+                            write_jsonl(path, list(latest_by_key.values()))
+                        raise
                     record = TrajectoryRecord(
                         run_id=run_id,
                         benchmark=self.benchmark_name,

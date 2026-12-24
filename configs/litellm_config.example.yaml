@@ -1,4 +1,4 @@
-# LiteLLM / OpenAI-compatible routing template for the 9-model "Fast & Clean" setup.
+# LiteLLM / OpenAI-compatible routing template for the 10-model "Fast & Clean" setup.
 # Copy to configs/litellm_config.yaml after populating .env.
 #
 # IMPORTANT: For Vercel AI Gateway requests on DUA-restricted PhysicianBench,
@@ -19,13 +19,19 @@ model_list:
       api_base: os.environ/VERCEL_AI_GATEWAY_BASE_URL
       api_key: os.environ/VERCEL_AI_GATEWAY_API_KEY
 
-  # --- Ollama Cloud Pro ($20/mo -> $60 blanket-ZDR credits) ---
-  - model_name: glm-5.4
+  - model_name: glm-5.3
     litellm_params:
-      model: openai/glm-5.4
-      api_base: os.environ/OLLAMA_CLOUD_BASE_URL
-      api_key: os.environ/OLLAMA_API_KEY
+      model: openai/zai/glm-5.3
+      api_base: os.environ/VERCEL_AI_GATEWAY_BASE_URL
+      api_key: os.environ/VERCEL_AI_GATEWAY_API_KEY
 
+  - model_name: ergo-1.0
+    litellm_params:
+      model: openai/amazon/ergo-1.0
+      api_base: os.environ/VERCEL_AI_GATEWAY_BASE_URL
+      api_key: os.environ/VERCEL_AI_GATEWAY_API_KEY
+
+  # --- Ollama Cloud Pro ($20/mo -> $60 blanket-ZDR credits) ---
   - model_name: muse-spark-open
     litellm_params:
       model: openai/muse-spark-open

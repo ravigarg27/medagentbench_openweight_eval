@@ -6,7 +6,7 @@ protocol_version: "0.3.0-open-weights-fast-clean"
 status: pre_phase_1_pending_verification
 
 study_scope:
-  open_weights_models_count: 9
+  open_weights_models_count: 10
   proprietary_models: cited_published_references_only
   estimated_total_usd_k1: 123 # ~$63 open models/subs + ~$54 judges (w/ HB Batch) + ~$6 GPU VM
 

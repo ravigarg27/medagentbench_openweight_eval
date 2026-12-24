@@ -1,8 +1,9 @@
-# Finalized Open-Weights-Only Evaluation Matrix (9 Active Models — "Fast & Clean")
+# Finalized Open-Weights-Only Evaluation Matrix (10 Active Models — "Fast & Clean")
 #
-# Routing plan (~$123 estimated total for k=1 across all 3 benchmarks w/ Batch judging + GPU VM):
-#   1. Vercel AI Gateway ($20 Token Pass Plus + overflow): Kimi K3.1 Pro, DeepSeek V4.1 Flash 1214
-#   2. Ollama Cloud Pro ($20/mo -> $60 blanket-ZDR credits): GLM-5.4, Muse Spark Open
+# Routing plan:
+#   1. Vercel AI Gateway (Token Pass + overflow): Kimi K3.1 Pro, DeepSeek V4.1 Flash 1214,
+#      GLM-5.3, Amazon Ergo 1.0
+#   2. Ollama Cloud Pro ($20/mo -> $60 blanket-ZDR credits): Muse Spark Open
 #   3. Vercel AI Gateway PAYG (0% markup + per-request ZDR): Mistral 5 Flash, Inkling 2 Small,
 #      Gemma 4 26B A4B, Qwen4 35B A3B
 #   4. Self-hosted A100 80GB GPU VM (Hyperstack / RunPod Secure): MedGemma 2 26B MoE
@@ -34,7 +35,7 @@ models:
     precision: api_fp8_or_bf16
     decoding:
       temperature: 0.0
-      reasoning_effort: null
+      reasoning_effort: medium
       max_output_tokens: 16384
     zdr_mode: per_request_zdr
     zdr_verified: false # Flip to true only after verifying ZDR in Phase 1 (docs/evaluation-concerns-and-risks.md #1)
@@ -93,6 +94,33 @@ models:
     zdr_mode: per_request_zdr
     zdr_verified: false # Flip to true only after verifying ZDR in Phase 1
     notes: "Open-weights GLM-5.3 routed via Vercel Token Pass (1x allowance tier, reasoning enabled)."
+
+  - id: ergo-1.0
+    display_name: Amazon Ergo 1.0
+    lab: Amazon Frontier Model Research
+    tier: open_frontier
+    enabled: true
+    status: pinned
+    provider: vercel_ai_gateway
+    billing_bucket: vercel_token_pass_plus
+    api_key_env: VERCEL_AI_GATEWAY_API_KEY
+    base_url_env: VERCEL_AI_GATEWAY_BASE_URL
+    provider_route: vercel/amazon/ergo-1.0
+    checkpoint_id: amazon/ergo-1.0
+    pricing:
+      input_per_1m: 1.00
+      cached_input_per_1m: 0.03
+      output_per_1m: 3.00
+    params_total: "1.1T"
+    params_active: "55B"
+    precision: api_fp8_or_bf16
+    decoding:
+      temperature: 0.0
+      reasoning_effort: medium
+      max_output_tokens: 16384
+    zdr_mode: per_request_zdr
+    zdr_verified: false # Flip to true only after verifying ZDR in Phase 1
+    notes: "US open-weights 1.1T/55B MoE frontier model routed via Vercel Token Pass (reasoning enabled)."
 
   # --- Ollama Cloud Pro: $20/mo -> $60 blanket-ZDR credits ---
 
@@ -159,6 +187,12 @@ models:
     base_url_env: VERCEL_AI_GATEWAY_BASE_URL
     provider_route: vercel/thinkingmachines/inkling-2-small
     checkpoint_id: thinkingmachines/inkling-2-small
+    extra_body:
+      providerOptions:
+        gateway:
+          only:
+            - fireworks
+            - nebius
     pricing:
       input_per_1m: 0.30
       cached_input_per_1m: 0.03
@@ -197,9 +231,16 @@ models:
       temperature: 0.0
       reasoning_effort: null
       max_output_tokens: 16384
+    extra_body:
+      providerOptions:
+        gateway:
+          only: ["vertex"]
+        vertex:
+          chat_template_kwargs:
+            enable_thinking: true
     zdr_mode: per_request_zdr
     zdr_verified: false # Flip to true only after verifying zeroDataRetention=true in Phase 1
-    notes: "RQ2 base-model control for MedGemma 2. Published MedAgentBench anchor: 81.3%."
+    notes: "RQ2 base-model control for MedGemma 2. Published MedAgentBench anchor: 81.3%. Vertex MaaS requires providerOptions.vertex.chat_template_kwargs.enable_thinking=true for reasoning (ignores standard reasoning_effort)."
 
   - id: qwen4-35b-a3b
     display_name: Qwen4 35B A3B
