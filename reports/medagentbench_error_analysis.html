@@ -404,13 +404,13 @@
     </div>
     <div class="kpi">
       <div class="kpi-label">Format &amp; Grader-Bug Share</div>
-      <div class="kpi-val primary">60.1%</div>
-      <div class="kpi-sub">602 of 1,002 open-weights strict misses were <code>FINISH</code> formatting (580) or <code>refsol.py</code> route bug (22)</div>
+      <div class="kpi-val primary">60.2%</div>
+      <div class="kpi-sub">603 of 1,002 open-weights strict misses were <code>FINISH</code> formatting (580) or HL7 FHIR R4 spec bugs (23)</div>
     </div>
     <div class="kpi">
       <div class="kpi-label">Real Clinical Knowledge Gaps</div>
       <div class="kpi-val">0.5%</div>
-      <div class="kpi-sub">Only 2 of 400 substantive open-weights failures were calculation/knowledge errors; 83.5% were API mechanics</div>
+      <div class="kpi-sub">Only 2 of 399 substantive open-weights failures were calculation/knowledge errors; 83.5% were API mechanics</div>
     </div>
   </div>
 
@@ -476,7 +476,7 @@
     </div>
 
     <div class="formula-box">
-      <strong>Exact Derivation:</strong> Primary open-weights denominator = <code>8 models × 300 tasks = 2,400</code> trajectories (<code>1,398</code> strict passes, <code>1,002</code> strict failures). Every failure was checked deterministically against live HAPI FHIR ground truth: <code>580</code> passed exact clinical value (<code>±0.05</code>; <code>±0.1</code> on <code>t6</code>) and exact <code>POST</code> assertions but failed strict <code>json.loads(FINISH) == ref_sol</code>; <code>22</code> failed solely on the upstream <code>refsol.py</code> vs. <code>funcs_v1.json</code> <code>route</code> bug; leaving <code>1,002 − 580 − 22 = 400</code> substantive failures. Paired McNemar exact tests on strict scores show a dead heat between <code>gemini-4-neon</code> (67.7%) and <code>inkling-2-small</code> (67.3%, <code>p = 1.000</code>) or <code>kimi-k3.1-pro</code> (66.7%, <code>p = 0.761</code>).
+      <strong>Exact Derivation:</strong> Primary open-weights denominator = <code>8 models × 300 tasks = 2,400</code> trajectories (<code>1,398</code> strict passes, <code>1,002</code> strict failures). Every failure was checked deterministically against live HAPI FHIR ground truth: <code>580</code> passed exact clinical value (<code>±0.05</code>; <code>±0.1</code> on <code>t6</code>) and exact <code>POST</code> assertions but failed strict <code>json.loads(FINISH) == ref_sol</code>; <code>23</code> failed solely on upstream HL7 FHIR R4 spec contradictions (22 <code>route</code> + 1 <code>qwen4</code> <code>note[]</code>); leaving <code>1,002 − 580 − 23 = 399</code> substantive failures. Paired McNemar exact tests on strict scores show a dead heat between <code>gemini-4-neon</code> (67.7%) and <code>inkling-2-small</code> (67.3%, <code>p = 1.000</code>) or <code>kimi-k3.1-pro</code> (66.7%, <code>p = 0.761</code>).
     </div>
   </section>
 
@@ -514,22 +514,22 @@
       </div>
 
       <div>
-        <h3 style="margin:0 0 12px; font-size:0.95rem;">Substantive Failures Only (<code>n = 400</code>, excl. 580 <code>FINISH</code> + 22 route bug)</h3>
+        <h3 style="margin:0 0 12px; font-size:0.95rem;">Substantive Failures Only (<code>n = 399</code>, excl. 580 <code>FINISH</code> + 23 FHIR R4 spec bugs)</h3>
         <div class="dist-row">
-          <div class="dist-head"><span><strong>Incomplete Chart Retrieval</strong> (stale page 103, LOINC 42, HTTP 400 21, math 9)</span><span><strong>175</strong> (43.8%)</span></div>
-          <div class="dist-track"><div class="dist-fill" style="width:43.8%; background:#ea580c;"></div></div>
+          <div class="dist-head"><span><strong>Incomplete Chart Retrieval</strong> (stale page 103, LOINC 42, HTTP 400 21, window/subset 9)</span><span><strong>175</strong> (43.9%)</span></div>
+          <div class="dist-track"><div class="dist-fill" style="width:43.9%; background:#ea580c;"></div></div>
         </div>
         <div class="dist-row">
-          <div class="dist-head"><span><strong>FHIR <code>POST</code> Schema Defects</strong> (missing <code>Patient/</code> 110, list body 24, fields 12)</span><span><strong>146</strong> (36.5%)</span></div>
-          <div class="dist-track"><div class="dist-fill" style="width:36.5%; background:#dc2626;"></div></div>
+          <div class="dist-head"><span><strong>FHIR <code>POST</code> Schema Defects</strong> (missing <code>Patient/</code> 110, list body 24, fields 11)</span><span><strong>145</strong> (36.3%)</span></div>
+          <div class="dist-track"><div class="dist-fill" style="width:36.3%; background:#dc2626;"></div></div>
         </div>
         <div class="dist-row">
           <div class="dist-head"><span><strong>Order Omission / Over-Order</strong> (57 omitted HbA1c + 7 unwarranted POSTs)</span><span><strong>64</strong> (16.0%)</span></div>
           <div class="dist-track"><div class="dist-fill" style="width:16.0%; background:#d97706;"></div></div>
         </div>
         <div class="dist-row">
-          <div class="dist-head"><span><strong>8-Round Pagination Limit</strong> (unguided 20-row paging)</span><span><strong>13</strong> (3.2%)</span></div>
-          <div class="dist-track"><div class="dist-fill" style="width:3.2%; background:#7c3aed;"></div></div>
+          <div class="dist-head"><span><strong>8-Round Pagination Limit</strong> (unguided 20-row paging)</span><span><strong>13</strong> (3.3%)</span></div>
+          <div class="dist-track"><div class="dist-fill" style="width:3.3%; background:#7c3aed;"></div></div>
         </div>
         <div class="dist-row">
           <div class="dist-head"><span><strong>Clinical Calculation Gap</strong> (Gemma 4 non-thinking age off-by-1)</span><span><strong>2</strong> (0.5%)</span></div>
@@ -793,7 +793,7 @@ const MODELS = [
   { name: "ergo-1.0", kind: "Open · Frontier", badge: "frontier", rowCls: "", strict: 187, strictCi: "56.7–67.6%", fmtBug: 75, noteR4: 0, clin: 262, clinCi: "83.1–90.6%", real: 38, cost: "$1.19", cats: [30,30,30,30,16,28,0,23,0,0] },
   { name: "glm-5.3", kind: "Open · Challenger", badge: "challenger", rowCls: "", strict: 183, strictCi: "55.4–66.3%", fmtBug: 81, noteR4: 0, clin: 264, clinCi: "83.8–91.2%", real: 36, cost: "$0.12", cats: [20,30,30,30,16,28,0,29,0,0] },
   { name: "deepseek-v4.1-flash-1214", kind: "Open · Frontier", badge: "frontier", rowCls: "", strict: 182, strictCi: "55.0–66.0%", fmtBug: 71, noteR4: 0, clin: 253, clinCi: "79.8–88.0%", real: 47, cost: "$0.02", cats: [30,30,28,30,16,30,0,18,0,0] },
-  { name: "qwen4-35b-a3b", kind: "Open · On-Prem", badge: "onprem", rowCls: "", strict: 165, strictCi: "49.3–60.5%", fmtBug: 82, noteR4: 0, clin: 247, clinCi: "77.6–86.2%", real: 53, cost: "$0.13", cats: [28,15,29,30,16,27,0,19,0,1] },
+  { name: "qwen4-35b-a3b", kind: "Open · On-Prem", badge: "onprem", rowCls: "", strict: 165, strictCi: "49.3–60.5%", fmtBug: 83, noteR4: 0, clin: 248, clinCi: "78.0–86.5%", real: 52, cost: "$0.13", cats: [28,15,29,30,16,27,0,19,0,1] },
   { name: "gemma-4-26b-a4b (think)", kind: "Open · Ablation", badge: "ablation", rowCls: "ablation-row", strict: 143, strictCi: "42.1–53.3%", fmtBug: 51, noteR4: 0, clin: 194, clinCi: "59.1–69.9%", real: 106, cost: "$0.70", cats: [30,30,17,26,16,22,0,0,1,1] },
   { name: "gemma-4-26b-a4b (off)", kind: "Open · On-Prem", badge: "onprem", rowCls: "", strict: 141, strictCi: "41.4–52.6%", fmtBug: 38, noteR4: 0, clin: 179, clinCi: "54.0–65.1%", real: 121, cost: "$0.39", cats: [30,28,25,24,16,11,4,3,0,0] },
   { name: "mistral-5-flash", kind: "Open · Challenger", badge: "challenger", rowCls: "", strict: 138, strictCi: "40.4–51.7%", fmtBug: 86, noteR4: 0, clin: 224, clinCi: "69.5–79.3%", real: 76, cost: "$0.57", cats: [30,30,1,29,16,30,0,2,0,0] }

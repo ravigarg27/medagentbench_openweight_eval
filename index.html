@@ -3,36 +3,42 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Open-Weights vs. Closed Frontier LLMs on Real EHR Workflows: A 3,000-Trajectory MedAgentBench Forensic Study</title>
-  <meta name="description" content="An independent, reproducible 3,000-trajectory evaluation of 8 late-2026 open-weights LLMs and Gemini 4 Neon on Stanford's MedAgentBench FHIR R4 EHR benchmark.">
-  <meta property="og:title" content="Open-Weights vs. Closed Frontier LLMs on Real EHR Workflows (MedAgentBench Forensic Study)">
-  <meta property="og:description" content="Top open-weights models match Gemini 4 Neon in a statistical dead heat (p = 1.000) at ~13x lower cost—and 83.5% of real failures are API mechanics, not medical knowledge.">
+  <title>How Recent Open Weight AI Models Perform on MedAgentBench</title>
+  <meta name="description" content="An independent 3,000 trajectory evaluation of eight recent open weight language models, a Gemma 4 thinking test, and Gemini 4 Neon on Stanford's MedAgentBench hospital record benchmark.">
+  <meta property="og:title" content="How Recent Open Weight AI Models Perform on MedAgentBench">
+  <meta property="og:description" content="Top open weight models tie Gemini 4 Neon on Stanford's hospital record benchmark at a fraction of the cost, and 83.5% of real mistakes are software plumbing rather than medical knowledge.">
   <meta property="og:type" content="article">
   <meta property="og:url" content="https://ravigarg27.github.io/healthcare_ai_eval/">
-  <meta property="og:image" content="https://ravigarg27.github.io/healthcare_ai_eval/reports/figures/01_strict_vs_clinical_accuracy.png">
   <meta name="twitter:card" content="summary_large_image">
   <style>
     :root {
-      --bg: #ffffff;
-      --bg-soft: #f8fafc;
-      --bg-muted: #f1f5f9;
-      --border: #e2e8f0;
-      --border-strong: #cbd5e1;
-      --text: #0f172a;
-      --text-body: #1e293b;
-      --muted: #475569;
-      --subtle: #64748b;
-      --accent: #2563eb;
-      --accent-soft: #eff6ff;
-      --emerald: #047857;
-      --emerald-soft: #ecfdf5;
+      --bg: #fcfcfd;
+      --surface: #ffffff;
+      --surface-soft: #f6f8fa;
+      --surface-tint: #eef2f6;
+      --border: #e5e7eb;
+      --border-strong: #d1d5db;
+      --ink: #111827;
+      --body: #1f2937;
+      --muted: #4b5563;
+      --subtle: #6b7280;
+      --accent: #0f766e;
+      --accent-soft: #f0fdfa;
+      --accent-border: #99f6e4;
+      --blue: #1d4ed8;
+      --blue-soft: #eff6ff;
+      --blue-border: #bfdbfe;
       --amber: #b45309;
       --amber-soft: #fffbeb;
+      --amber-border: #fde68a;
       --rose: #b91c1c;
       --rose-soft: #fef2f2;
+      --rose-border: #fecaca;
       --radius: 12px;
-      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
-      --shadow-md: 0 6px 24px rgba(15, 23, 42, 0.07);
+      --shadow: 0 1px 3px rgba(17, 24, 39, 0.05), 0 1px 2px rgba(17, 24, 39, 0.03);
+      --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      --serif: Georgia, "Iowan Old Style", "Palatino Linotype", Palatino, serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     }
 
     * { box-sizing: border-box; }
@@ -40,950 +46,1748 @@
     body {
       margin: 0;
       background: var(--bg);
-      color: var(--text-body);
-      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-      font-size: 16.5px;
-      line-height: 1.72;
+      color: var(--body);
+      font-family: var(--sans);
+      font-size: 16px;
+      line-height: 1.68;
       -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
     }
 
-    /* Top Nav */
-    .topbar {
-      position: sticky;
-      top: 0;
-      z-index: 40;
-      background: rgba(255, 255, 255, 0.92);
-      backdrop-filter: blur(10px);
-      border-bottom: 1px solid var(--border);
-    }
-    .topbar-inner {
-      max-width: 1240px;
-      margin: 0 auto;
-      padding: 12px 24px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 16px;
-    }
-    .brand {
-      font-weight: 700;
-      font-size: 15px;
-      color: var(--text);
-      text-decoration: none;
-      letter-spacing: -0.01em;
-    }
-    .brand span { color: var(--accent); }
-    .nav-links {
-      display: flex;
-      align-items: center;
-      gap: 18px;
-      flex-wrap: wrap;
-      font-size: 14px;
-    }
-    .nav-links a {
-      color: var(--muted);
-      text-decoration: none;
-      font-weight: 500;
-    }
-    .nav-links a:hover { color: var(--accent); }
-    .nav-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 6px 12px;
-      border-radius: 8px;
-      background: var(--text);
-      color: #ffffff !important;
-      font-weight: 600 !important;
-      font-size: 13.5px;
-    }
-    .nav-btn:hover { background: #1e293b; }
-
-    /* Hero Header */
+    /* Hero */
     .hero {
-      background: linear-gradient(180deg, #f8fafc 0%, #ffffff 100%);
+      background: linear-gradient(180deg, #f3f6f8 0%, var(--bg) 100%);
       border-bottom: 1px solid var(--border);
-      padding: 56px 24px 44px;
+      padding: 46px 24px 34px;
     }
     .hero-inner {
-      max-width: 960px;
+      max-width: 1120px;
       margin: 0 auto;
     }
     .kicker {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 12.5px;
+      display: inline-block;
+      font-size: 11.8px;
       font-weight: 700;
+      letter-spacing: 0.07em;
       text-transform: uppercase;
-      letter-spacing: 0.08em;
       color: var(--accent);
       background: var(--accent-soft);
-      padding: 5px 12px;
+      border: 1px solid var(--accent-border);
+      padding: 4px 11px;
       border-radius: 999px;
-      margin-bottom: 18px;
+      margin-bottom: 14px;
     }
     h1 {
-      margin: 0 0 18px;
-      font-size: clamp(2rem, 4.2vw, 3.05rem);
-      line-height: 1.14;
-      letter-spacing: -0.03em;
-      color: var(--text);
-      font-weight: 800;
+      margin: 0 0 14px;
+      font-family: var(--serif);
+      font-size: clamp(1.95rem, 3.9vw, 2.8rem);
+      line-height: 1.15;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+      font-weight: 700;
+      max-width: 860px;
     }
     .lead {
-      margin: 0 0 24px;
-      font-size: 19px;
-      line-height: 1.58;
+      margin: 0 0 20px;
+      font-size: 17.5px;
+      line-height: 1.56;
       color: var(--muted);
-      max-width: 840px;
+      max-width: 740px;
     }
     .meta-row {
       display: flex;
       flex-wrap: wrap;
-      gap: 10px 22px;
-      font-size: 14px;
+      align-items: center;
+      gap: 8px 20px;
+      font-size: 13.8px;
       color: var(--subtle);
-      padding-bottom: 28px;
-      border-bottom: 1px solid var(--border);
     }
-    .meta-row strong { color: var(--text); font-weight: 600; }
+    .meta-row strong { color: var(--ink); font-weight: 600; }
+    .meta-row a { color: var(--accent); text-decoration: none; font-weight: 600; }
+    .meta-row a:hover { text-decoration: underline; }
 
-    /* Headline KPI Strip */
-    .kpi-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
-      gap: 14px;
-      margin-top: 28px;
-    }
-    .kpi {
-      background: #ffffff;
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 16px 18px;
-      box-shadow: var(--shadow-sm);
-    }
-    .kpi-val {
-      font-size: 26px;
-      font-weight: 800;
-      letter-spacing: -0.02em;
-      color: var(--text);
-      line-height: 1.15;
-    }
-    .kpi-val.emerald { color: var(--emerald); }
-    .kpi-val.accent { color: var(--accent); }
-    .kpi-val.amber { color: var(--amber); }
-    .kpi-label {
-      margin-top: 5px;
-      font-size: 13px;
-      line-height: 1.4;
-      color: var(--muted);
-    }
-
-    /* Page Shell with Sticky TOC */
+    /* Layout Shell */
     .shell {
-      max-width: 1240px;
+      max-width: 1120px;
       margin: 0 auto;
-      padding: 40px 24px 96px;
+      padding: 34px 24px 76px;
       display: grid;
-      grid-template-columns: 230px minmax(0, 1fr);
-      gap: 48px;
+      grid-template-columns: 205px minmax(0, 1fr);
+      gap: 42px;
       align-items: start;
     }
-    .toc {
+
+    /* Sticky Desktop TOC */
+    .toc-desktop {
       position: sticky;
-      top: 78px;
-      font-size: 13.5px;
+      top: 28px;
+      font-size: 13.2px;
       border-right: 1px solid var(--border);
-      padding-right: 18px;
+      padding-right: 16px;
     }
     .toc-title {
-      font-size: 11.5px;
+      font-size: 11px;
       font-weight: 700;
       letter-spacing: 0.08em;
       text-transform: uppercase;
       color: var(--subtle);
-      margin-bottom: 12px;
+      margin-bottom: 8px;
     }
-    .toc a {
+    .toc-desktop a {
       display: block;
-      padding: 5px 0;
+      padding: 5px 8px;
+      margin: 2px 0;
+      border-radius: 6px;
       color: var(--muted);
       text-decoration: none;
-      line-height: 1.38;
+      line-height: 1.36;
+      border-left: 2px solid transparent;
+      transition: all 0.14s ease;
     }
-    .toc a:hover { color: var(--accent); }
-    .toc-divider {
-      margin: 14px 0;
+    .toc-desktop a:hover { color: var(--ink); background: var(--surface-soft); }
+    .toc-desktop a.active {
+      color: var(--accent);
+      background: var(--accent-soft);
+      border-left-color: var(--accent);
+      font-weight: 600;
+    }
+    .toc-sep {
       border: 0;
       border-top: 1px solid var(--border);
+      margin: 14px 0;
     }
+    .toc-mobile { display: none; }
 
-    /* Article Typography */
+    /* Main Article Typography */
     article { min-width: 0; }
-    .prose { max-width: 820px; }
     h2 {
-      margin: 56px 0 16px;
-      font-size: 1.72rem;
-      line-height: 1.24;
-      letter-spacing: -0.02em;
-      color: var(--text);
-      padding-bottom: 10px;
+      margin: 46px 0 12px;
+      font-family: var(--serif);
+      font-size: 1.55rem;
+      line-height: 1.25;
+      letter-spacing: -0.015em;
+      color: var(--ink);
+      padding-bottom: 7px;
       border-bottom: 1px solid var(--border);
-      scroll-margin-top: 84px;
+      scroll-margin-top: 24px;
     }
     article > h2:first-of-type { margin-top: 0; }
     h3 {
-      margin: 30px 0 10px;
-      font-size: 1.2rem;
-      line-height: 1.32;
-      color: var(--text);
-      scroll-margin-top: 84px;
+      margin: 24px 0 8px;
+      font-size: 1.08rem;
+      line-height: 1.35;
+      color: var(--ink);
+      scroll-margin-top: 24px;
     }
-    p { margin: 0 0 16px; max-width: 820px; }
-    ul, ol { margin: 0 0 18px; padding-left: 22px; max-width: 820px; }
-    li { margin-bottom: 8px; }
-    a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 2px; }
+    p { margin: 0 0 14px; max-width: 720px; }
+    ul, ol { margin: 0 0 16px; padding-left: 20px; max-width: 720px; }
+    li { margin-bottom: 7px; }
+    a { color: var(--accent); text-underline-offset: 2px; }
     code {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 0.87em;
-      background: var(--bg-muted);
-      color: #0f172a;
-      padding: 2px 6px;
-      border-radius: 5px;
+      font-family: var(--mono);
+      font-size: 0.86em;
+      background: var(--surface-tint);
+      color: var(--ink);
+      padding: 1.5px 5px;
+      border-radius: 4px;
+    }
+
+    /* Key Takeaways Cards */
+    .takeaway-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      margin: 14px 0 24px;
+    }
+    .takeaway {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-top: 3px solid var(--accent);
+      border-radius: 10px;
+      padding: 14px 16px;
+      box-shadow: var(--shadow);
+      font-size: 14.2px;
+      line-height: 1.52;
+      color: var(--body);
+    }
+    .takeaway.amber-top { border-top-color: #d97706; }
+    .takeaway.blue-top { border-top-color: var(--blue); }
+    .takeaway strong {
+      display: block;
+      color: var(--ink);
+      font-size: 14.5px;
+      margin-bottom: 4px;
     }
 
     /* Callouts */
     .callout {
-      max-width: 820px;
-      margin: 22px 0 26px;
-      padding: 16px 20px;
+      max-width: 780px;
+      margin: 18px 0 22px;
+      padding: 14px 18px;
       border-radius: var(--radius);
       border: 1px solid var(--border);
-      background: var(--bg-soft);
+      background: var(--surface-soft);
+      font-size: 14.6px;
+      line-height: 1.58;
     }
-    .callout.blue { background: var(--accent-soft); border-color: #bfdbfe; }
-    .callout.emerald { background: var(--emerald-soft); border-color: #a7f3d0; }
-    .callout.amber { background: var(--amber-soft); border-color: #fde68a; }
+    .callout.teal { background: var(--accent-soft); border-color: var(--accent-border); }
+    .callout.blue { background: var(--blue-soft); border-color: var(--blue-border); }
+    .callout.amber { background: var(--amber-soft); border-color: var(--amber-border); }
     .callout-title {
       font-weight: 700;
-      font-size: 14.5px;
-      color: var(--text);
-      margin-bottom: 6px;
+      font-size: 14px;
+      color: var(--ink);
+      margin-bottom: 5px;
     }
     .callout p:last-child, .callout ul:last-child { margin-bottom: 0; }
 
-    /* Figures */
-    figure {
-      margin: 26px 0 34px;
-      background: #ffffff;
+    /* Visual Cards */
+    .viz-card {
+      margin: 18px 0 26px;
+      background: var(--surface);
       border: 1px solid var(--border);
       border-radius: var(--radius);
-      padding: 14px;
-      box-shadow: var(--shadow-sm);
+      padding: 18px 20px;
+      box-shadow: var(--shadow);
     }
-    figure img {
-      display: block;
-      width: 100%;
-      height: auto;
-      border-radius: 8px;
-      cursor: zoom-in;
-      transition: transform 0.15s ease;
+    .viz-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 12px;
     }
-    figure img:hover { opacity: 0.97; }
-    figcaption {
-      margin-top: 12px;
-      padding: 0 6px;
-      font-size: 13.8px;
-      line-height: 1.55;
+    .viz-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--ink);
+      margin: 0;
+    }
+    .viz-sub {
+      font-size: 13.2px;
+      color: var(--muted);
+      margin: 3px 0 0;
+      max-width: 660px;
+    }
+    .viz-caption {
+      margin-top: 11px;
+      font-size: 12.8px;
+      color: var(--subtle);
+      line-height: 1.48;
+    }
+
+    /* Pill Controls */
+    .pill-group { display: flex; flex-wrap: wrap; gap: 6px; }
+    .pill {
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--muted);
+      padding: 5px 10px;
+      border-radius: 999px;
+      font-size: 12.4px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+    .pill:hover { border-color: var(--ink); color: var(--ink); }
+    .pill.active { background: var(--ink); color: #ffffff; border-color: var(--ink); }
+
+    /* Legend */
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 16px;
+      font-size: 12.4px;
+      color: var(--muted);
+      margin-bottom: 12px;
+    }
+    .legend-item { display: inline-flex; align-items: center; gap: 6px; }
+    .swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex-shrink: 0; }
+
+    /* Workflow Visual Strip (How the Test Works) */
+    .flow-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 4px;
+    }
+    .flow-step {
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 13px;
+      font-size: 12.8px;
+      line-height: 1.42;
       color: var(--muted);
     }
-    figcaption strong { color: var(--text); }
-
-    /* Tables */
-    .table-wrap {
-      margin: 22px 0 30px;
-      overflow-x: auto;
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      box-shadow: var(--shadow-sm);
-    }
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 13.8px;
-      line-height: 1.45;
-      background: #ffffff;
-    }
-    thead th {
-      background: var(--bg-soft);
-      color: var(--text);
+    .flow-num {
+      display: inline-block;
+      font-size: 11px;
       font-weight: 700;
-      text-align: left;
-      padding: 11px 12px;
-      border-bottom: 1px solid var(--border-strong);
+      color: var(--accent);
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      border-radius: 999px;
+      padding: 1px 7px;
+      margin-bottom: 6px;
+    }
+    .flow-step strong {
+      display: block;
+      color: var(--ink);
+      font-size: 13.4px;
+      margin-bottom: 4px;
+    }
+
+    /* Chart 1: Horizontal Strict vs Clinical Bars */
+    .bar-chart { display: flex; flex-direction: column; gap: 10px; }
+    .bar-row {
+      display: grid;
+      grid-template-columns: 180px minmax(0, 1fr) 122px;
+      align-items: center;
+      gap: 12px;
+    }
+    .bar-name { font-size: 13.2px; font-weight: 600; color: var(--ink); line-height: 1.25; }
+    .bar-name small { display: block; font-weight: 500; font-size: 11.2px; color: var(--subtle); }
+    .bar-track {
+      position: relative;
+      height: 20px;
+      background: var(--surface-tint);
+      border-radius: 5px;
+      overflow: hidden;
+    }
+    .bar-seg { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 5px; }
+    .bar-seg.clin-solid { background: #0f766e; }
+    .bar-seg.r4-note { background: #f59e0b; }
+    .bar-seg.strict { background: #1d4ed8; }
+    .bar-seg.strict-closed { background: #111827; }
+    .bar-nums {
+      font-size: 12.5px;
+      font-variant-numeric: tabular-nums;
+      text-align: right;
+      color: var(--muted);
       white-space: nowrap;
     }
-    tbody td {
-      padding: 10px 12px;
-      border-bottom: 1px solid var(--border);
-      vertical-align: top;
+    .bar-nums strong { color: var(--ink); }
+
+    /* Interactive Table */
+    .table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--surface);
     }
+    table { width: 100%; border-collapse: collapse; font-size: 12.6px; line-height: 1.38; }
+    thead th {
+      background: var(--surface-soft);
+      color: var(--ink);
+      font-weight: 700;
+      text-align: left;
+      padding: 9px 7px;
+      border-bottom: 1px solid var(--border-strong);
+      white-space: nowrap;
+      font-size: 11.6px;
+    }
+    tbody td { padding: 8px 7px; border-bottom: 1px solid var(--border); vertical-align: middle; }
     tbody tr:last-child td { border-bottom: none; }
-    tbody tr:hover { background: #f8fafc; }
+    tbody tr:hover { background: #f9fafb; }
+    tbody tr.highlight-row { background: #fffdf5; }
     .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .ci-sub { display: block; font-size: 10.5px; color: var(--subtle); font-weight: 400; }
     .badge {
       display: inline-block;
       padding: 2px 7px;
       border-radius: 999px;
-      font-size: 11.5px;
+      font-size: 11px;
       font-weight: 600;
       white-space: nowrap;
     }
     .b-closed { background: #fef3c7; color: #92400e; }
-    .b-frontier { background: #d1fae5; color: #065f46; }
-    .b-challenger { background: #dbeafe; color: #1e40af; }
-    .b-onprem { background: #ccfbf1; color: #115e59; }
-    .b-ablation { background: #ffedd5; color: #9a3412; }
+    .b-large { background: #d1fae5; color: #065f46; }
+    .b-mid { background: #dbeafe; color: #1e40af; }
+    .b-local { background: #ccfbf1; color: #115e59; }
+    .b-exp { background: #f3e8ff; color: #6b21a8; }
 
-    /* Interactive 13-Card Failure Drawer */
-    .filter-bar {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin: 16px 0 18px;
-    }
-    .filter-btn {
-      border: 1px solid var(--border-strong);
-      background: #ffffff;
-      color: var(--muted);
-      padding: 6px 12px;
-      border-radius: 999px;
-      font-size: 13px;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .filter-btn.active, .filter-btn:hover {
-      background: var(--text);
-      color: #ffffff;
-      border-color: var(--text);
-    }
-    .card-grid {
+    /* 10 Task Primer Grid */
+    .task-primer {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(285px, 1fr));
-      gap: 16px;
-      margin-bottom: 34px;
+      grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+      gap: 8px;
+      margin: 12px 0 22px;
     }
-    .mini-card {
+    .task-chip {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 11px;
+      font-size: 12.4px;
+      line-height: 1.38;
+      color: var(--muted);
+      box-shadow: var(--shadow);
+    }
+    .task-chip strong { display: block; color: var(--ink); font-size: 12.8px; margin-bottom: 2px; }
+    .task-tag {
+      display: inline-block;
+      margin-top: 5px;
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--subtle);
+      background: var(--surface-soft);
+      padding: 1px 6px;
+      border-radius: 4px;
+    }
+
+    /* Interactive 10x10 Heatmap */
+    .heat-wrap { overflow-x: auto; }
+    .heat-table {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 3px;
+      font-size: 12px;
+      min-width: 660px;
+    }
+    .heat-table th {
+      background: transparent;
+      border: none;
+      padding: 4px 3px 7px;
+      text-align: center;
+      font-size: 11.2px;
+      color: var(--muted);
+      font-weight: 700;
+      line-height: 1.25;
+    }
+    .heat-table th:first-child { text-align: left; min-width: 150px; }
+    .heat-table td.m-label {
+      font-weight: 600;
+      font-size: 12.4px;
+      color: var(--ink);
+      white-space: nowrap;
+      padding: 4px 8px 4px 2px;
+      border: none;
+    }
+    .heat-cell {
+      padding: 0 !important;
+      border: none !important;
+      width: 52px;
+      height: 38px;
+      border-radius: 5px;
+      overflow: hidden;
+      cursor: pointer;
+      transition: transform 0.1s ease, box-shadow 0.1s ease;
+    }
+    .heat-cell:hover { transform: scale(1.06); box-shadow: 0 0 0 2px var(--ink); }
+    .heat-cell svg { display: block; width: 100%; height: 100%; }
+    .heat-detail {
+      margin-top: 10px;
+      padding: 9px 13px;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 13.2px;
+      color: var(--body);
+      min-height: 40px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    /* SVG Charts */
+    .svg-box { width: 100%; overflow-x: auto; }
+    .svg-box svg { display: block; width: 100%; height: auto; }
+    .chart-tooltip {
+      margin-top: 8px;
+      padding: 8px 12px;
+      border-radius: 8px;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      font-size: 13px;
+      color: var(--body);
+    }
+
+    /* Two-Column Panels & Fix Cards */
+    .two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    .dist-panel {
+      background: var(--surface-soft);
       border: 1px solid var(--border);
       border-radius: 10px;
-      background: #ffffff;
-      overflow: hidden;
-      box-shadow: var(--shadow-sm);
+      padding: 15px 16px;
+    }
+    .dist-panel h4 { margin: 0 0 11px; font-size: 13.8px; color: var(--ink); }
+    .dist-row { margin-bottom: 10px; }
+    .dist-row:last-child { margin-bottom: 0; }
+    .dist-head {
       display: flex;
-      flex-direction: column;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12.8px;
+      margin-bottom: 4px;
+      color: var(--body);
     }
-    .mini-card.hidden { display: none; }
-    .mini-card img {
-      width: 100%;
-      height: auto;
+    .dist-track { height: 9px; background: #e5e7eb; border-radius: 999px; overflow: hidden; }
+    .dist-fill { height: 100%; border-radius: 999px; }
+
+    /* Stacked Fingerprint Bars */
+    .dna-list { display: flex; flex-direction: column; gap: 9px; }
+    .dna-row {
+      display: grid;
+      grid-template-columns: 160px minmax(0, 1fr) 74px;
+      align-items: center;
+      gap: 10px;
+    }
+    .dna-name { font-size: 13px; font-weight: 600; color: var(--ink); }
+    .dna-bar {
+      display: flex;
+      height: 20px;
+      border-radius: 5px;
+      overflow: hidden;
+      background: var(--surface-tint);
+    }
+    .dna-seg {
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10.8px;
+      font-weight: 700;
+      color: #ffffff;
+      overflow: hidden;
+      white-space: nowrap;
+    }
+    .dna-count {
+      font-size: 12.2px;
+      color: var(--subtle);
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    /* Native HTML Diff Cards */
+    .diff-card {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--surface);
+      padding: 15px 16px;
+      margin-bottom: 12px;
+      box-shadow: var(--shadow);
+    }
+    .diff-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 5px;
+    }
+    .diff-title { font-size: 14.4px; font-weight: 700; color: var(--ink); }
+    .diff-meta { font-size: 12.2px; color: var(--subtle); margin-bottom: 7px; }
+    .diff-desc { font-size: 13.8px; color: var(--body); margin: 0 0 10px; max-width: none; }
+    .diff-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .code-pane {
+      border-radius: 8px;
+      padding: 9px 11px;
+      font-family: var(--mono);
+      font-size: 11.8px;
+      line-height: 1.46;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+      margin: 0;
+    }
+    .code-pane.bad { background: var(--rose-soft); border: 1px solid var(--rose-border); color: #7f1d1d; }
+    .code-pane.good { background: var(--accent-soft); border: 1px solid var(--accent-border); color: #134e4a; }
+    .pane-lbl {
       display: block;
-      cursor: zoom-in;
-      border-bottom: 1px solid var(--border);
+      font-family: var(--sans);
+      font-size: 10.6px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin-bottom: 4px;
+      opacity: 0.85;
     }
-    .mini-card-body {
-      padding: 10px 12px;
+    .fix-note {
+      margin-top: 9px;
       font-size: 12.8px;
       color: var(--muted);
+      background: var(--surface-soft);
+      border-radius: 6px;
+      padding: 6px 10px;
     }
-    .mini-card-body strong {
+    .fix-note strong { color: var(--ink); }
+
+    .explorer-grid { display: grid; grid-template-columns: 1fr; gap: 12px; margin-top: 14px; }
+
+    /* Wrapper Fix Cards */
+    .wrapper-card {
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      border-radius: 10px;
+      padding: 15px 16px;
+      font-size: 13.8px;
+      line-height: 1.5;
+    }
+    .wrapper-pct {
+      font-size: 22px;
+      font-weight: 800;
+      color: var(--accent);
+      line-height: 1.1;
+      margin-bottom: 4px;
+    }
+    .wrapper-card strong.w-head {
       display: block;
-      color: var(--text);
-      font-size: 13.3px;
-      margin-bottom: 3px;
+      font-size: 14.4px;
+      color: var(--ink);
+      margin-bottom: 6px;
     }
+    .wrapper-card ul { margin: 0; padding-left: 18px; }
+    .wrapper-card li { margin-bottom: 4px; }
 
     /* Footer */
     footer {
       border-top: 1px solid var(--border);
-      background: var(--bg-soft);
-      padding: 36px 24px;
+      background: var(--surface-soft);
+      padding: 26px 24px;
       color: var(--muted);
-      font-size: 14px;
+      font-size: 13.6px;
     }
     .footer-inner {
-      max-width: 1240px;
+      max-width: 1120px;
       margin: 0 auto;
       display: flex;
       flex-wrap: wrap;
       justify-content: space-between;
-      gap: 16px;
-    }
-
-    /* Lightbox */
-    .lightbox {
-      position: fixed;
-      inset: 0;
-      z-index: 100;
-      background: rgba(15, 23, 42, 0.88);
-      display: none;
       align-items: center;
-      justify-content: center;
-      padding: 24px;
-      cursor: zoom-out;
+      gap: 10px;
     }
-    .lightbox.open { display: flex; }
-    .lightbox img {
-      max-width: 96vw;
-      max-height: 92vh;
-      border-radius: 10px;
-      background: #ffffff;
-      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
-    }
-    .lightbox-hint {
-      position: fixed;
-      bottom: 18px;
-      left: 50%;
-      transform: translateX(-50%);
-      color: #e2e8f0;
-      font-size: 13px;
-      background: rgba(15, 23, 42, 0.72);
-      padding: 6px 14px;
-      border-radius: 999px;
+    .footer-links { display: flex; gap: 18px; flex-wrap: wrap; }
+    .footer-links a { color: var(--muted); text-decoration: none; font-weight: 500; }
+    .footer-links a:hover { color: var(--accent); }
+
+    /* Responsive Breakpoints */
+    @media (max-width: 960px) {
+      .shell { grid-template-columns: 1fr; gap: 18px; padding-top: 22px; }
+      .toc-desktop { display: none; }
+      .toc-mobile {
+        display: block;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 11px 14px;
+      }
+      .toc-mobile summary { font-weight: 700; font-size: 14px; color: var(--ink); cursor: pointer; }
+      .toc-mobile nav {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin-top: 9px;
+        padding-top: 9px;
+        border-top: 1px solid var(--border);
+        font-size: 13.8px;
+      }
+      .toc-mobile a { text-decoration: none; color: var(--muted); padding: 2px 0; }
+      .flow-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .takeaway-grid, .two-col, .diff-pair { grid-template-columns: 1fr; }
     }
 
-    @media (max-width: 980px) {
-      .shell {
-        grid-template-columns: 1fr;
-        gap: 24px;
-      }
-      .toc {
-        position: static;
-        border-right: none;
-        border-bottom: 1px solid var(--border);
-        padding: 0 0 16px;
-        display: flex;
-        flex-wrap: wrap;
-        gap: 6px 16px;
-      }
-      .toc-title, .toc-divider { display: none; }
+    @media (max-width: 640px) {
+      .hero { padding: 30px 16px 24px; }
+      .shell { padding: 18px 16px 56px; }
+      .viz-card { padding: 14px 13px; }
+      .flow-grid { grid-template-columns: 1fr; }
+      .bar-row { grid-template-columns: 1fr; gap: 4px; }
+      .bar-nums { text-align: left; }
+      .dna-row { grid-template-columns: 1fr; gap: 4px; }
+      .dna-count { text-align: left; }
     }
   </style>
 </head>
 <body>
-  <header class="topbar">
-    <div class="topbar-inner">
-      <a class="brand" href="#">healthcare_ai_eval <span>/ MedAgentBench Study</span></a>
-      <nav class="nav-links">
-        <a href="#results">Standings</a>
-        <a href="#cost-pareto">Cost Pareto</a>
-        <a href="#spec-bugs">Upstream Spec Bugs</a>
-        <a href="#failure-anatomy">RQ3 Failure Anatomy</a>
-        <a href="#onprem">On-Prem &amp; Thinking</a>
-        <a href="#literature">2026 Literature</a>
-        <a class="nav-btn" href="https://github.com/ravigarg27/healthcare_ai_eval" target="_blank" rel="noopener">GitHub Repo</a>
-      </nav>
-    </div>
-  </header>
-
   <section class="hero">
     <div class="hero-inner">
-      <div class="kicker">Independent Healthcare AI Benchmark Study · December 2026</div>
-      <h1>Open-Weights vs. Closed Frontier LLMs on Real EHR Workflows: A 3,000-Trajectory Forensic Audit of MedAgentBench</h1>
+      <div class="kicker">MedAgentBench Evaluation · December 2026</div>
+      <h1>How Recent Open Weight AI Models Perform on MedAgentBench</h1>
       <p class="lead">
-        We ran 8 late-2026 open-weights models, a Vertex thinking ablation, and a live proprietary frontier anchor (<code>gemini-4-neon</code>) through Stanford's verbatim FHIR R4 electronic health record benchmark—zero LLM judges, zero API errors, and full trajectory-level forensics. Top open models match closed frontier performance in a statistical dead heat at ~13× lower cost, and 83.5% of real failures turn out to be API plumbing rather than medical knowledge.
+        Most published scores on Stanford's virtual hospital benchmark come from closed models wrapped in private tool code. I ran eight recent open weight models, a Gemma 4 thinking test, and Gemini 4 Neon through the exact unmodified harness to measure where open models stand and why they fail.
       </p>
       <div class="meta-row">
         <span><strong>Author:</strong> Ravi Garg</span>
         <span><strong>Published:</strong> December 24, 2026</span>
-        <span><strong>Scope:</strong> 10 full runs × 300 FHIR R4 tasks = 3,000 trajectories</span>
-        <span><strong>Code &amp; Audit Data:</strong> <a href="https://github.com/ravigarg27/healthcare_ai_eval">github.com/ravigarg27/healthcare_ai_eval</a></span>
-      </div>
-
-      <div class="kpi-grid">
-        <div class="kpi">
-          <div class="kpi-val emerald">95.7% vs 96.7%</div>
-          <div class="kpi-label">Kimi K3.1 Pro vs. Gemini 4 Neon (Clinically &amp; FHIR-R4 Correct)</div>
-        </div>
-        <div class="kpi">
-          <div class="kpi-val accent">p = 1.000</div>
-          <div class="kpi-label">Paired McNemar exact test on strict <code>refsol.py</code> (Inkling 202 vs. Neon 203)</div>
-        </div>
-        <div class="kpi">
-          <div class="kpi-val emerald">~13× cheaper</div>
-          <div class="kpi-label">$1.34–$1.52 open frontier vs. $19.58 uncached Neon upper bound</div>
-        </div>
-        <div class="kpi">
-          <div class="kpi-val amber">60.2%</div>
-          <div class="kpi-label">Strict open-model misses caused by <code>FINISH</code> formatting or upstream FHIR bugs</div>
-        </div>
-        <div class="kpi">
-          <div class="kpi-val">83.5%</div>
-          <div class="kpi-label">Real failures driven by agentic/API mechanics (only 0.5% clinical math)</div>
-        </div>
+        <span><strong>Scale:</strong> 10 runs × 300 tasks = 3,000 trajectories</span>
+        <span><a href="https://github.com/ravigarg27/healthcare_ai_eval" target="_blank" rel="noopener">Source Code &amp; Data (GitHub)</a></span>
       </div>
     </div>
   </section>
 
   <main class="shell">
-    <aside class="toc" aria-label="Table of contents">
+    <aside class="toc-desktop" aria-label="Table of contents">
       <div class="toc-title">Contents</div>
-      <a href="#hero-finding">1. Headline Result</a>
-      <a href="#methods">2. Methods &amp; Protocol</a>
-      <a href="#results">3. Leaderboard &amp; Heatmaps</a>
-      <a href="#cost-pareto">4. Cost–Accuracy Pareto</a>
-      <a href="#spec-bugs">5. Upstream FHIR Spec Bugs</a>
-      <a href="#failure-anatomy">6. RQ3 Failure Anatomy</a>
-      <a href="#error-galleries">7. Failure-Mode Galleries</a>
-      <a href="#closed-anchor">8. Gemini 4 Neon Deep Dive</a>
-      <a href="#onprem">9. Thinking &amp; On-Prem Viability</a>
-      <a href="#literature">10. 2026 Literature Context</a>
-      <a href="#engineering">11. Engineering Fixes &amp; Next Steps</a>
-      <hr class="toc-divider">
-      <a href="reports/medagentbench_rq3_error_analysis.md">RQ3 Markdown Report</a>
-      <a href="reports/medagentbench_error_analysis.html">Standalone HTML Dashboard</a>
-      <a href="audits/medagentbench_failure_audit.csv">30-Case Audit CSV</a>
-      <a href="docs/medagentbench-literature-versions-and-tool-use.md">Literature Review</a>
+      <a href="#takeaways">1. Key Takeaways</a>
+      <a href="#setup">2. How the Test Works</a>
+      <a href="#tasks">3. The 10 Task Types</a>
+      <a href="#results">4. Results</a>
+      <a href="#cost">5. Cost vs Accuracy</a>
+      <a href="#grader-bugs">6. Two Grader Quirks</a>
+      <a href="#failures">7. Why Models Fail</a>
+      <a href="#thinking">8. Thinking &amp; Local Hosting</a>
+      <a href="#fixes">9. Practical Fixes &amp; Limits</a>
+      <hr class="toc-sep">
+      <div class="toc-title">Repository</div>
+      <a href="https://github.com/ravigarg27/healthcare_ai_eval" target="_blank" rel="noopener">GitHub Source Code</a>
+      <a href="https://github.com/ravigarg27/healthcare_ai_eval/blob/main/reports/medagentbench_rq3_error_analysis.md" target="_blank" rel="noopener">Full Error Report</a>
+      <a href="https://github.com/ravigarg27/healthcare_ai_eval/blob/main/audits/medagentbench_failure_audit.csv" target="_blank" rel="noopener">30 Case Audit CSV</a>
+      <a href="https://github.com/ravigarg27/healthcare_ai_eval/blob/main/docs/medagentbench-literature-versions-and-tool-use.md" target="_blank" rel="noopener">2026 Literature Notes</a>
     </aside>
 
     <article>
-      <h2 id="hero-finding">1. Headline Result: Strict Scores Hide a Near-Saturation Reality</h2>
-      <p>
-        If you run late-2026 open-weights language models—and a live proprietary frontier anchor—on Stanford's unmodified <code>MedAgentBench</code> v1 harness, the raw headline numbers look oddly compressed: <strong>Gemini 4 Neon</strong> lands at <strong>67.7%</strong>, <strong>Inkling 2 Small</strong> at <strong>67.3%</strong>, and <strong>Kimi K3.1 Pro</strong> at <strong>66.7%</strong>.
-      </p>
-      <p>
-        That looks roughly 25–30 percentage points below what major labs advertise in launch blog posts. To find out why, we audited every single failure across all <strong>3,000 trajectories</strong> (<code>8</code> primary open-weights models + <code>1</code> Gemma 4 Vertex thinking ablation + <code>1</code> closed frontier anchor) directly against the live HAPI FHIR R4 database. What emerged was much more interesting than a leaderboard ranking:
-      </p>
-      <ul>
-        <li><strong>The strict ~67% ceiling is largely a formatting and grader-spec artifact.</strong> Over half of strict misses occur when models retrieve the exact right clinical value, place the exact right clinical order, and then return <code>FINISH(["87.0 mg/dL"])</code> or <code>FINISH(["5.9%", "..."])</code> instead of bare JSON numbers.</li>
-        <li><strong>Top open-weights models have essentially closed the gap on clinical EHR logic.</strong> Once format-only <code>FINISH</code> strings and two upstream HL7 FHIR R4 grader contradictions are separated out, <code>Gemini 4 Neon</code> (<strong>96.7%</strong>), <code>Kimi K3.1 Pro</code> (<strong>95.7%</strong>), and <code>Inkling 2 Small</code> (<strong>94.7%</strong>) sit within two percentage points of one another—at roughly a <strong>13× cost advantage</strong> for open weights.</li>
-        <li><strong>Even among genuine, substantive failures, medical knowledge is almost never the bottleneck.</strong> Out of <code>399</code> real open-model failures across <code>2,400</code> trajectories, <strong>83.5%</strong> are mechanical API/retrieval defects (pagination truncation, missing <code>Patient/</code> prefixes, local vs. LOINC lab codes, list-wrapped <code>POST</code>s, and turn-limit loops), while only <strong>0.5% (2 cases)</strong> are clinical arithmetic mistakes.</li>
-      </ul>
+      <details class="toc-mobile">
+        <summary>Jump to a section</summary>
+        <nav>
+          <a href="#takeaways">1. Key Takeaways</a>
+          <a href="#setup">2. How the Test Works</a>
+          <a href="#tasks">3. The 10 Task Types</a>
+          <a href="#results">4. Results</a>
+          <a href="#cost">5. Cost vs Accuracy</a>
+          <a href="#grader-bugs">6. Two Grader Quirks</a>
+          <a href="#failures">7. Why Models Fail</a>
+          <a href="#thinking">8. Thinking &amp; Local Hosting</a>
+          <a href="#fixes">9. Practical Fixes &amp; Limits</a>
+        </nav>
+      </details>
 
-      <figure>
-        <img src="reports/figures/01_strict_vs_clinical_accuracy.png" alt="Strict Official Grader vs Clinically and FHIR-R4 Correct across all 9 reasoning-enabled models">
-        <figcaption>
-          <strong>Figure 1 — Strict Official Grader vs. Clinically &amp; FHIR-R4 Correct (300 Tasks Each).</strong>
-          Hatched bars report unmodified Stanford <code>refsol.py</code> pass@1. Solid bars exclude <em>only</em> prose/unit strings inside <code>FINISH([...])</code> and two valid HL7 FHIR R4 payloads rejected by <code>refsol.py</code> (<code>route{}</code> and <code>ServiceRequest.note[]</code>). All substantive failures—wrong/stale labs, omitted/extra orders, missing <code>Patient/</code> prefixes, list-wrapped <code>POST</code>s, turn-limit loops, and math errors—remain marked <strong>FAIL</strong>. Click any image to zoom.
-        </figcaption>
-      </figure>
+      <h2 id="takeaways">1. Key Takeaways</h2>
+      <div class="takeaway-grid">
+        <div class="takeaway">
+          <strong>Top open weight models now match Gemini 4 Neon.</strong>
+          On Stanford's strict grader, Inkling 2 Small and Kimi K3.1 Pro finish in a statistical tie with Google's proprietary anchor. Once formatting quirks are separated out, all three reach 95% to 97% clinical accuracy.
+        </div>
+        <div class="takeaway blue-top">
+          <strong>Raw ~67% scores are mostly formatting noise.</strong>
+          Over half of strict failures happen when a model finds the right lab value, places the right order, and writes units like <code>mg/dL</code> or <code>%</code> instead of a bare number.
+        </div>
+        <div class="takeaway amber-top">
+          <strong>Real mistakes are software plumbing, not medicine.</strong>
+          Of 399 genuine open model failures across 2,400 runs, 83.5% come from API mechanics (stopping on page 1 of labs, missing <code>Patient/</code> prefixes, wrong lab codes). Only 2 cases were clinical math errors.
+        </div>
+        <div class="takeaway">
+          <strong>Smaller sparse models slash cost dramatically.</strong>
+          Using standardized list token prices, Inkling 2 Small hits 94.7% accuracy at roughly 8× to 13× lower cost than Gemini 4 Neon, and single GPU Qwen4 35B A3B reaches 82.7% for 26 cents across 300 patients.
+        </div>
+      </div>
 
-      <h2 id="methods">2. Methods &amp; Experimental Protocol</h2>
+      <h2 id="setup">2. How the Test Works</h2>
       <p>
-        A core failure mode of modern AI benchmarking is silent harness drift: changing prompts, wrapping raw endpoints into typed native tools, or relaxing graders without publishing the code makes cross-model comparisons meaningless. We designed <code>healthcare_ai_eval</code> around four strict controls:
+        <strong>MedAgentBench</strong> (Stanford) tests AI models inside a local virtual hospital database with 100 synthetic patient charts and 300 tasks. Models interact over <strong>FHIR</strong>, the standard web API hospitals use to fetch patient records and submit orders.
       </p>
-      <ol>
-        <li><strong>Verbatim Stanford MedAgentBench v1 Harness (<code>official_verbatim</code>):</strong> Every run executes against the official 300-task dataset (<code>test_data_v2.json</code>, 10 clinical categories × 30 cases) on a local HAPI FHIR R4 Docker instance (<code>jyxsu6/medagentbench:latest</code>, 100 de-identified STARR-derived patient records). Models receive <code>funcs_v1.json</code> in the prompt and interact strictly via text-parsed <code>GET &lt;url&gt;</code>, <code>POST &lt;url&gt;\n&lt;json&gt;</code>, and <code>FINISH([...])</code> within an 8-round turn cap.</li>
-        <li><strong>100% Deterministic Grading:</strong> Every trajectory is scored by Stanford's unmodified <code>refsol.py</code> querying the same live HAPI FHIR ground truth—zero LLM judge noise or prompt sensitivity.</li>
-        <li><strong>Locked Decoding, Provider Pinning &amp; Zero-Error Checkpoints:</strong> All runs used <code>temperature: 0.0</code> (except <code>mistral-5-flash</code>, where the provider requires omitting temperature when <code>reasoning_effort: medium</code> is set), <code>reasoning_effort: medium</code> across reasoning-capable models, explicit upstream provider pins where gateways dropped empty content (<code>inkling-2-small</code> pinned to <code>fireworks</code>/<code>nebius</code>; Gemma 4 thinking pinned to <code>vertex</code>), and full token/reasoning-token mirroring into local <code>langfuse-lite</code>. All 10 checkpoints finished <strong>300/300 tasks with 0 API errors and 0 FHIR outages</strong>.</li>
-        <li><strong>Dual-Axis Forensic Verification:</strong> Rather than silently modifying <code>refsol.py</code>, we always report unmodified strict scores alongside our deterministic <strong>Clinically &amp; FHIR-R4 Correct</strong> audit, paired with 95% Wilson score intervals and two-sided exact paired McNemar tests.</li>
-      </ol>
+
+      <div class="viz-card">
+        <div class="viz-head">
+          <div>
+            <p class="viz-title">Inside Stanford's Unmodified MedAgentBench Loop</p>
+            <p class="viz-sub">Every model ran the exact same text protocol at temperature 0 (except Mistral 5 Flash, where the host controls temperature via reasoning effort) with zero server errors across all 3,000 runs.</p>
+          </div>
+        </div>
+        <div class="flow-grid">
+          <div class="flow-step">
+            <span class="flow-num">Step 1</span>
+            <strong>Clinical Prompt</strong>
+            Model gets a patient task plus 9 hospital API endpoint descriptions in plain text.
+          </div>
+          <div class="flow-step">
+            <span class="flow-num">Step 2</span>
+            <strong>Up to 8 Turns</strong>
+            Model writes raw text commands: <code>GET</code> to read charts or <code>POST</code> to submit JSON orders.
+          </div>
+          <div class="flow-step">
+            <span class="flow-num">Step 3</span>
+            <strong>Read Only Database</strong>
+            <code>GET</code> hits a live local FHIR database. <code>POST</code> orders are validated in memory so charts stay clean.
+          </div>
+          <div class="flow-step">
+            <span class="flow-num">Step 4</span>
+            <strong>Automated Grader</strong>
+            Model calls <code>FINISH</code>. Python checks answers directly against live database ground truth (no AI judge).
+          </div>
+        </div>
+      </div>
+
+      <h2 id="tasks">3. The 10 Task Types</h2>
+      <p>
+        The 300 tasks split evenly into 10 everyday hospital workflows (30 patients each):
+      </p>
+      <div class="task-primer">
+        <div class="task-chip"><strong>Task 1: Patient ID</strong>Find medical record number from name and birth date.<span class="task-tag">Lookup</span></div>
+        <div class="task-chip"><strong>Task 2: Age</strong>Fetch birth date and compute current age.<span class="task-tag">Lookup &amp; Math</span></div>
+        <div class="task-chip"><strong>Task 3: Blood Pressure</strong>Record a new blood pressure reading in the chart.<span class="task-tag">Write Order</span></div>
+        <div class="task-chip"><strong>Task 4: Magnesium</strong>Find latest magnesium blood test in last 24 hours.<span class="task-tag">Lookup</span></div>
+        <div class="task-chip"><strong>Task 5: Mg &amp; IV Order</strong>Check magnesium; order IV replacement if low.<span class="task-tag">Lookup &amp; Write</span></div>
+        <div class="task-chip"><strong>Task 6: Avg Sugar</strong>Average all blood sugar readings over last 24 hours.<span class="task-tag">Lookup &amp; Math</span></div>
+        <div class="task-chip"><strong>Task 7: Last Sugar</strong>Retrieve the single most recent blood sugar reading.<span class="task-tag">Lookup</span></div>
+        <div class="task-chip"><strong>Task 8: Ortho Referral</strong>Place an urgent orthopedic referral with summary note.<span class="task-tag">Write Order</span></div>
+        <div class="task-chip"><strong>Task 9: Potassium</strong>Check potassium; order oral dose and morning lab if low.<span class="task-tag">Lookup &amp; Write</span></div>
+        <div class="task-chip"><strong>Task 10: HbA1c</strong>Check last HbA1c sugar test; order new one if over 1 year old.<span class="task-tag">Lookup &amp; Write</span></div>
+      </div>
+
+      <h2 id="results">4. Results Across All 10 Runs</h2>
+      <p>
+        Unmodified strict scores cluster around 46% to 68%. Separating out pure answer formatting and two grader quirks shows how close top open models are to saturation.
+      </p>
+
+      <div class="viz-card">
+        <div class="viz-head">
+          <div>
+            <p class="viz-title">Strict Official Grader vs Clinically Correct (300 Tasks Each)</p>
+            <p class="viz-sub">Teal bars count exact right lab values and orders. All genuine errors (stale labs, wrong codes, skipped orders, broken JSON, turn limits, math) stay marked fail.</p>
+          </div>
+        </div>
+        <div class="legend">
+          <span class="legend-item"><i class="swatch" style="background:#1d4ed8"></i> Strict Grader (Open Models)</span>
+          <span class="legend-item"><i class="swatch" style="background:#111827"></i> Strict Grader (Closed Anchor)</span>
+          <span class="legend-item"><i class="swatch" style="background:#0f766e"></i> Added: Right Answer, Strict Format or Route Bug Only</span>
+          <span class="legend-item"><i class="swatch" style="background:#f59e0b"></i> Added: Valid FHIR List Note (Gemini 4 Neon Task 8)</span>
+        </div>
+        <div class="bar-chart" id="chartStrictClin"></div>
+      </div>
 
       <div class="callout blue">
-        <div class="callout-title">Why our strict scores (~47%–68%) differ from lab blog posts (~81%–92%)</div>
+        <div class="callout-title">Why do vendor blog posts report 81% to 92% when strict scores here sit at 46% to 68%?</div>
         <p>
-          Anthropic (Claude 4.5, 91%–92.3%) and Google (Gemma 4 / MedGemma 2, 81.3%–86.3%) evaluated with <strong>native structured tool calling</strong> and unpublished adapters rather than Stanford's raw text-command <code>GET</code>/<code>POST</code>/<code>FINISH</code> loop. Native function schemas automatically eliminate JSON-array wrapping, bare-MRN prefix misses, and unit-string serialization. Keeping every model on the exact same verbatim harness lets us measure models—not undisclosed glue code—apples-to-apples.
+          Google (Gemma 4 at 81.3%, MedGemma 2 at 86.3%) and Anthropic (Claude 4.5 at 91% to 92.3%) used <strong>native function calling</strong> and private adapters rather than Stanford's raw text command loop. Typed tool wrappers automatically strip units, enforce JSON shapes, and add prefixes like <code>Patient/</code>. Running every model on Stanford's verbatim harness keeps the comparison apples to apples.
         </p>
       </div>
 
-      <h2 id="results">3. Full 10-Run Standings &amp; Task-by-Task Breakdown (RQ1)</h2>
-      <p>
-        Table 1 reports all 10 completed 300-task runs sorted by <strong>Clinically &amp; FHIR-R4 Correct</strong>. On strict <code>refsol.py</code> pass@1, the gap between closed anchor <code>gemini-4-neon</code> (203/300) and top open models <code>inkling-2-small</code> (202/300) and <code>kimi-k3.1-pro</code> (200/300) is statistically indistinguishable from zero (McNemar exact <code>p = 1.000</code> and <code>p = 0.761</code>).
-      </p>
+      <div class="viz-card">
+        <div class="viz-head">
+          <div>
+            <p class="viz-title">Full Standings Table (Sortable, With 95% Confidence Ranges)</p>
+            <p class="viz-sub">Strict paired tie vs Gemini 4 Neon: Inkling 2 Small (<code>p = 1.000</code>), Kimi K3.1 Pro (<code>p = 0.761</code>). Costs use published list token rates across all 300 tasks.</p>
+          </div>
+          <div style="display:flex; flex-wrap:wrap; gap:8px;">
+            <div class="pill-group" id="sortControls" role="group" aria-label="Sort standings table">
+              <button class="pill active" data-sort="clin">Sort: Clinical</button>
+              <button class="pill" data-sort="strict">Sort: Strict</button>
+              <button class="pill" data-sort="cost">Sort: Cheapest</button>
+              <button class="pill" data-sort="lat">Sort: Fastest</button>
+            </div>
+            <div class="pill-group" id="costModeControls" role="group" aria-label="Cost pricing basis">
+              <button class="pill active" data-cost="uncached">Uncached List</button>
+              <button class="pill" data-cost="cached80">80% Cache</button>
+            </div>
+          </div>
+        </div>
 
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Model</th>
-              <th>Tier</th>
-              <th class="num">Strict <code>refsol.py</code></th>
-              <th class="num">+FINISH Fmt</th>
-              <th class="num">+FHIR R4</th>
-              <th class="num">Clinical &amp; R4</th>
-              <th class="num">Real Fails</th>
-              <th class="num">Cost (300)</th>
-              <th class="num">Latency</th>
-              <th class="num">Reas. Tok/Task</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td><strong>Gemini 4 Neon</strong></td>
-              <td><span class="badge b-closed">Closed Anchor</span></td>
-              <td class="num"><strong>203 (67.7%)</strong></td>
-              <td class="num">+65</td>
-              <td class="num">+22</td>
-              <td class="num"><strong>290 (96.7%)</strong></td>
-              <td class="num"><strong>10</strong></td>
-              <td class="num">$19.58*</td>
-              <td class="num">20.7s</td>
-              <td class="num">1,179</td>
-            </tr>
-            <tr>
-              <td><strong>Kimi K3.1 Pro</strong></td>
-              <td><span class="badge b-frontier">Open Frontier</span></td>
-              <td class="num">200 (66.7%)</td>
-              <td class="num">+84</td>
-              <td class="num">+3</td>
-              <td class="num"><strong>287 (95.7%)</strong></td>
-              <td class="num"><strong>13</strong></td>
-              <td class="num">$1.52</td>
-              <td class="num">6.0s</td>
-              <td class="num">424</td>
-            </tr>
-            <tr>
-              <td><strong>Inkling 2 Small</strong></td>
-              <td><span class="badge b-challenger">Challenger</span></td>
-              <td class="num"><strong>202 (67.3%)</strong></td>
-              <td class="num">+79</td>
-              <td class="num">+3</td>
-              <td class="num"><strong>284 (94.7%)</strong></td>
-              <td class="num"><strong>16</strong></td>
-              <td class="num">$1.34</td>
-              <td class="num">6.3s</td>
-              <td class="num">648</td>
-            </tr>
-            <tr>
-              <td><strong>GLM-5.3</strong></td>
-              <td><span class="badge b-challenger">Challenger</span></td>
-              <td class="num">183 (61.0%)</td>
-              <td class="num">+78</td>
-              <td class="num">+3</td>
-              <td class="num"><strong>264 (88.0%)</strong></td>
-              <td class="num">36</td>
-              <td class="num">$0.12</td>
-              <td class="num">3.0s</td>
-              <td class="num">133</td>
-            </tr>
-            <tr>
-              <td><strong>Amazon Ergo 1.0</strong></td>
-              <td><span class="badge b-frontier">Open Frontier</span></td>
-              <td class="num">187 (62.3%)</td>
-              <td class="num">+72</td>
-              <td class="num">+3</td>
-              <td class="num"><strong>262 (87.3%)</strong></td>
-              <td class="num">38</td>
-              <td class="num">$1.19</td>
-              <td class="num">4.5s</td>
-              <td class="num">776</td>
-            </tr>
-            <tr>
-              <td><strong>DeepSeek V4.1 Flash</strong></td>
-              <td><span class="badge b-frontier">Open Frontier</span></td>
-              <td class="num">182 (60.7%)</td>
-              <td class="num">+68</td>
-              <td class="num">+3</td>
-              <td class="num"><strong>253 (84.3%)</strong></td>
-              <td class="num">47</td>
-              <td class="num">$0.021</td>
-              <td class="num">4.1s</td>
-              <td class="num">353</td>
-            </tr>
-            <tr>
-              <td><strong>Qwen4 35B A3B</strong></td>
-              <td><span class="badge b-onprem">On-Prem (3B)</span></td>
-              <td class="num">165 (55.0%)</td>
-              <td class="num">+80</td>
-              <td class="num">+3</td>
-              <td class="num"><strong>248 (82.7%)</strong></td>
-              <td class="num">52</td>
-              <td class="num">$0.13</td>
-              <td class="num">2.5s</td>
-              <td class="num">351</td>
-            </tr>
-            <tr>
-              <td><strong>Mistral 5 Flash</strong></td>
-              <td><span class="badge b-challenger">Challenger</span></td>
-              <td class="num">138 (46.0%)</td>
-              <td class="num">+83</td>
-              <td class="num">+3</td>
-              <td class="num"><strong>224 (74.7%)</strong></td>
-              <td class="num">76</td>
-              <td class="num">$0.57</td>
-              <td class="num">4.8s</td>
-              <td class="num">524</td>
-            </tr>
-            <tr>
-              <td><strong>Gemma 4 26B (Think)</strong></td>
-              <td><span class="badge b-ablation">Vertex Ablation</span></td>
-              <td class="num">143 (47.7%)</td>
-              <td class="num">+50</td>
-              <td class="num">+1</td>
-              <td class="num"><strong>194 (64.7%)</strong></td>
-              <td class="num">106</td>
-              <td class="num">$0.70</td>
-              <td class="num">19.6s</td>
-              <td class="num">820</td>
-            </tr>
-            <tr>
-              <td><strong>Gemma 4 26B (Off)</strong></td>
-              <td><span class="badge b-onprem">On-Prem (4B)</span></td>
-              <td class="num">141 (47.0%)</td>
-              <td class="num">+36</td>
-              <td class="num">+2</td>
-              <td class="num"><strong>179 (59.7%)</strong></td>
-              <td class="num">121</td>
-              <td class="num">$0.39</td>
-              <td class="num">3.7s</td>
-              <td class="num">0</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <p style="font-size: 13.5px; color: var(--subtle); margin-top: -18px;">
-        *Gemini 4 Neon cost ($19.58) is computed from uncached Google AI Studio list token rates ($2/M input, $16/M output + reasoning); actual billed spend is lower where implicit prompt caching applies.
-      </p>
-
-      <p>
-        Averages hide where each model actually breaks. Figure 2 splits every cell of the 10-run × 10-task matrix diagonally: solid cells show identical strict and clinical accuracy, while split red/green cells immediately expose pure formatting/spec cliffs versus true functional weaknesses.
-      </p>
-
-      <figure>
-        <img src="reports/figures/03_task_by_task_split_heatmap.png" alt="Task-by-task diagonal-split heatmap comparing strict vs clinical accuracy across 10 models and 10 MedAgentBench task categories">
-        <figcaption>
-          <strong>Figure 2 — 10×10 Task-by-Task Split Heatmap.</strong>
-          Notice the vertical band of split cells on <code>t5</code>, <code>t7</code>, <code>t9</code>, and <code>t10</code> (where nearly every model retrieves the right lab value but adds units or prose in <code>FINISH</code>), contrasted with the solid-red blocks on <code>t3</code>/<code>t8</code> for <code>Mistral 5 Flash</code> (missing <code>Patient/</code> prefix) and <code>Gemma 4</code> (list-wrapped JSON <code>POST</code>s). Also note <code>Gemini 4 Neon</code>'s solitary split cell on <code>t8</code> (37% strict vs. 100% FHIR-R4 correct) and <code>Inkling 2 Small</code>'s standout 97% on <code>t10</code> (zero baseline HbA1c omissions).
-        </figcaption>
-      </figure>
-
-      <h2 id="cost-pareto">4. Cost–Accuracy Pareto Frontier (RQ2)</h2>
-      <p>
-        In production clinical decision support—where an agent may scan thousands of inpatient charts nightly—cost per workflow matters as much as top-line accuracy. Plotting total inference spend across all 300 tasks on a log scale reveals four clear tiers along the Pareto frontier:
-      </p>
-      <ul>
-        <li><strong>Ultra-budget tier ($0.021–$0.12 for 300 tasks):</strong> <code>DeepSeek V4.1 Flash</code> delivers <strong>84.3%</strong> clinical accuracy for two cents total, while <code>GLM-5.3</code> jumps to <strong>88.0%</strong> for <strong>$0.12</strong> (at just 3.0s/task and 133 reasoning tokens/task).</li>
-        <li><strong>Open frontier sweet spot ($1.34–$1.52):</strong> <code>Inkling 2 Small</code> (<strong>94.7%</strong>) and <code>Kimi K3.1 Pro</code> (<strong>95.7%</strong>) sit virtually at the ceiling of clinical accuracy for roughly <strong>$0.005 per patient workflow</strong>.</li>
-        <li><strong>Closed frontier anchor ($19.58 uncached upper bound):</strong> <code>Gemini 4 Neon</code> adds +1.0 pp over Kimi K3.1 Pro (96.7% vs. 95.7%, 3 fewer real failures across 300 tasks) at ~13× higher list cost and 3.4× higher latency.</li>
-      </ul>
-
-      <figure>
-        <img src="reports/figures/02_cost_vs_accuracy_pareto.png" alt="Cost-Accuracy Pareto frontier plot on log USD scale across 300 MedAgentBench tasks">
-        <figcaption>
-          <strong>Figure 3 — Cost–Accuracy Pareto Frontier (Log Scale, Total USD for 300 Tasks).</strong>
-          The dashed frontier connects the four Pareto-optimal models (<code>DeepSeek V4.1 Flash</code> → <code>GLM-5.3</code> → <code>Kimi K3.1 Pro</code> → <code>Gemini 4 Neon</code>), with <code>Inkling 2 Small</code> practically touching the frontier right beside Kimi.
-        </figcaption>
-      </figure>
-
-      <h2 id="spec-bugs">5. Methodology Discovery: Two Upstream Spec Contradictions Inside MedAgentBench</h2>
-      <p>
-        While inspecting why <strong>zero of ten runs</strong> passed the three <code>MedicationRequest</code> ordering cases (<code>task5_21</code>, <code>task5_25</code>, <code>task9_3</code>) and why <code>Gemini 4 Neon</code> failed 19 of 30 orthopedic referral orders on <code>task8</code>, we uncovered two concrete schema contradictions between official HL7 FHIR R4, the prompt schema (<code>funcs_v1.json</code>), and Stanford's grader (<code>refsol.py</code>):
-      </p>
-
-      <figure>
-        <img src="reports/figures/08_upstream_spec_bug_card.png" alt="Side-by-side code diff of the two upstream MedAgentBench spec contradictions">
-        <figcaption>
-          <strong>Figure 4 — The Two Upstream Spec Contradictions in MedAgentBench v1.</strong>
-          Bug 1 (top) is a direct internal contradiction: <code>funcs_v1.json</code> instructs models to send HL7 FHIR R4 <code>CodeableConcept</code> dicts (<code>"route": {"text": "IV"}</code>), while <code>refsol.py</code> lines 136 and 262 assert bare strings (triggering <code>AttributeError: 'dict' object has no attribute 'lower'</code>). Bug 2 (bottom) is a standards divergence: official HL7 FHIR R4 defines <code>ServiceRequest.note</code> as a <code>0..*</code> <code>Annotation[]</code> list, whereas <code>funcs_v1.json</code> / <code>refsol.py</code> line 232 expect a single object.
-        </figcaption>
-      </figure>
-
-      <figure>
-        <img src="reports/blog_images/03_fhir_r4_note_array_vs_dict.png" alt="Forensic card showing Gemini 4 Neon sending valid HL7 FHIR R4 ServiceRequest.note array rejected by refsol.py">
-        <figcaption>
-          <strong>Figure 5 — Forensic Trace of Bug 2 on <code>Gemini 4 Neon</code> (<code>task8_1</code>).</strong>
-          Because frontier models heavily memorize the real HL7 FHIR R4 specification, <code>Gemini 4 Neon</code> emitted a standards-compliant <code>"note": [{"text": "..."}]</code> array on 19 of 30 <code>task8</code> referrals (and <code>Qwen4</code> did so once), passing every clinical field—SNOMED code <code>306181000000106</code>, <code>Patient/&lt;mrn&gt;</code>, <code>stat</code> priority, and SBAR summary—while crashing <code>refsol.py</code> line 232 with a Python <code>TypeError</code>.
-        </figcaption>
-      </figure>
-
-      <h2 id="failure-anatomy">6. RQ3 Failure Anatomy: It's API Mechanics, Not Medical Knowledge</h2>
-      <p>
-        Restricting to our <strong>8 primary open-weights models</strong> (<code>2,400</code> trajectories, <code>1,398</code> strict passes, <strong><code>1,002</code> strict failures</strong>), a two-stage decomposition answers Research Question 3 decisively:
-      </p>
-      <ul>
-        <li><strong>Stage 1 (All 1,002 strict failures):</strong> <code>580</code> (<strong>57.9%</strong>) are <code>FINISH([...])</code> prose/unit serialization differences, <code>23</code> (<strong>2.3%</strong>) are the HL7 FHIR R4 <code>route{}</code>/<code>note[]</code> spec contradictions above, and <code>399</code> (<strong>39.8%</strong>) are genuine substantive failures.</li>
-        <li><strong>Stage 2 (The 399 substantive failures):</strong> <strong>83.5% (333/399)</strong> are agentic/API mechanics—<code>175</code> (<strong>43.9%</strong>) incomplete chart retrieval, <code>145</code> (<strong>36.3%</strong>) FHIR <code>POST</code> schema errors, and <code>13</code> (<strong>3.3%</strong>) 8-round turn-limit exhaustion. Another <code>64</code> (<strong>16.0%</strong>) are order-decision omissions/over-ordering (57 of them the underspecified "no prior HbA1c" prompt edge case in <code>task10</code>). Only <strong>2 cases (0.5%)</strong> across 2,400 open-weights trajectories were clinical arithmetic mistakes (both off-by-one age calculations on non-thinking Gemma 4).</li>
-      </ul>
-
-      <figure>
-        <img src="reports/figures/04_rq3_failure_anatomy.png" alt="Two-stage RQ3 failure anatomy chart decomposing 1,002 strict failures into 399 substantive root causes">
-        <figcaption>
-          <strong>Figure 6 — Two-Stage RQ3 Failure Anatomy (8 Primary Open-Weights Models, 2,400 Trajectories).</strong>
-          Left: 60.2% of strict misses are formatting or upstream spec mismatches. Right: zooming into the 399 substantive failures shows 80.2% are chart-retrieval and <code>POST</code> schema mechanics fixable in thin middleware without changing model weights.
-        </figcaption>
-      </figure>
-
-      <p>
-        Even more striking is that <strong>every model fails for a completely different mechanical fingerprint</strong>. Aggregate scores hide this completely; stacking each model's substantive failures into 100% bars exposes the exact Achilles' heel of every architecture:
-      </p>
-
-      <figure>
-        <img src="reports/figures/05_per_model_failure_dna.png" alt="100% stacked horizontal bars showing each model's substantive failure DNA">
-        <figcaption>
-          <strong>Figure 7 — Per-Model Failure DNA (Substantive Failures Only, Sorted Best to Worst).</strong>
-          <code>Gemini 4 Neon</code> (10 real fails) and <code>Kimi K3.1 Pro</code> (13) fail almost exclusively on <code>task10</code> missing-HbA1c omissions. <code>Mistral 5 Flash</code> (76) has virtually zero retrieval mistakes—<strong>75%</strong> of its real failures are a single habit (omitting the <code>Patient/</code> prefix in <code>subject.reference</code>). <code>GLM-5.3</code> (36) and <code>Qwen4</code> (52) fail primarily by stopping on Page 1 of paginated FHIR bundles, while <code>Gemma 4 (Think)</code> (106) spends <strong>44%</strong> of its failures wrapping <code>POST</code> objects inside JSON arrays <code>[...]</code>.
-        </figcaption>
-      </figure>
-
-      <figure>
-        <img src="reports/medagentbench_rq3_summary.png" alt="One-page executive summary poster of all 3,000 MedAgentBench trajectories and RQ3 failure breakdown">
-        <figcaption>
-          <strong>Figure 8 — One-Page Executive Visual Summary.</strong>
-          Consolidated overview pairing the 10-run strict vs. clinical accuracy bars with the RQ3 open-model breakdown and the 97-miss closed-anchor anatomy.
-        </figcaption>
-      </figure>
-
-      <h2 id="error-galleries">7. Complete Forensic Failure-Mode Galleries (All 13 Error Patterns)</h2>
-      <p>
-        To make every failure mode concrete—with exact verbatim HTTP queries, JSON payloads, and ground-truth diffs—we grouped our forensic trace cards into three combined 2×2 reference sheets (plus Figure 5 above for the <code>ServiceRequest.note[]</code> card). Click any sheet to inspect full-screen, or browse all 13 individual cards interactively below.
-      </p>
-
-      <figure>
-        <img src="reports/figures/09_error_gallery_artifacts_and_schema.png" alt="Composite 2x2 gallery of serialization artifacts and FHIR POST schema defects">
-        <figcaption>
-          <strong>Gallery A — Serialization Artifacts &amp; FHIR <code>POST</code> Schema Defects:</strong>
-          <code>FINISH</code> prose/units (580 open + 65 Neon), upstream <code>route</code> spec contradiction (0/10 runs passed), missing <code>Patient/</code> prefix (110 cases—#1 substantive failure), and list-wrapped <code>POST</code> JSON arrays (24 primary / 47 Gemma 4 Think).
-        </figcaption>
-      </figure>
-
-      <figure>
-        <img src="reports/figures/10_error_gallery_retrieval.png" alt="Composite 2x2 gallery of the four incomplete chart retrieval failure modes">
-        <figcaption>
-          <strong>Gallery B — Incomplete Chart Retrieval (175 Open-Model Cases, 43.9% of Real Fails):</strong>
-          Stopping on Page 1 of HAPI FHIR's 20-entry bundles (103 cases), querying standard LOINC codes against local hospital mnemonics like <code>K</code>/<code>MG</code>/<code>GLU</code> (42 cases), ISO-8601 slash intervals causing HTTP 400 (21 cases), and coarse calendar-day filters missing half of a 24-hour rolling window (7 cases).
-        </figcaption>
-      </figure>
-
-      <figure>
-        <img src="reports/figures/11_error_gallery_clinical_and_loops.png" alt="Composite 2x2 gallery of order omissions, turn-limit loops, and age arithmetic errors">
-        <figcaption>
-          <strong>Gallery C — Order Omissions, Turn-Limit Loops &amp; Clinical Arithmetic (79 Open-Model Cases):</strong>
-          Omitted baseline HbA1c when no prior lab exists (57 open + 10 Neon), unwarranted duplicate HbA1c orders (7 cases, on-prem models only), 8-round turn-limit exhaustion paginating 20 rows at a time (13 cases), and the only 2 clinical math misses in the entire 2,400-trajectory study (off-by-one age on non-thinking Gemma 4).
-        </figcaption>
-      </figure>
-
-      <h3>Interactive Card Inspector (All 13 Individual Cards)</h3>
-      <p>Filter by failure family and click any individual card to open it at full 2× resolution:</p>
-      <div class="filter-bar" role="group" aria-label="Filter failure cards">
-        <button class="filter-btn active" data-filter="all">All 13 Cards</button>
-        <button class="filter-btn" data-filter="artifact">Benchmark Artifacts (3)</button>
-        <button class="filter-btn" data-filter="schema">FHIR POST Schema (2)</button>
-        <button class="filter-btn" data-filter="retrieval">Chart Retrieval (4)</button>
-        <button class="filter-btn" data-filter="clinical">Orders, Loops &amp; Math (4)</button>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Model</th>
+                <th>Group</th>
+                <th class="num">Strict</th>
+                <th class="num">Fmt &amp; Spec</th>
+                <th class="num">Clinical</th>
+                <th class="num">Fails</th>
+                <th class="num" id="costColHead">Cost (Uncached)</th>
+                <th class="num">Speed</th>
+              </tr>
+            </thead>
+            <tbody id="standingsBody"></tbody>
+          </table>
+        </div>
+        <div class="viz-caption">
+          Gemini 4 Neon scores <strong>90.3%</strong> (271/300) if you penalize its 19 Task 8 referrals that used standard FHIR list notes instead of the prompt's single object, or <strong>96.7%</strong> (290/300) accepting standard HL7 FHIR R4.
+        </div>
       </div>
 
-      <div class="card-grid" id="cardGrid">
-        <div class="mini-card" data-cat="artifact"><img src="reports/blog_images/01_finish_prose_and_units.png" alt="Card 01 FINISH prose and units"><div class="mini-card-body"><strong>01 · Prose &amp; Units in FINISH</strong>580 open + 65 Neon misses (57.9% of strict fails)</div></div>
-        <div class="mini-card" data-cat="artifact"><img src="reports/blog_images/02_upstream_route_spec_bug.png" alt="Card 02 Upstream route spec bug"><div class="mini-card-body"><strong>02 · Upstream route{} Spec Bug</strong>22 open + 3 Neon · 0 of 10 runs passed</div></div>
-        <div class="mini-card" data-cat="artifact"><img src="reports/blog_images/03_fhir_r4_note_array_vs_dict.png" alt="Card 03 FHIR R4 note array vs dict"><div class="mini-card-body"><strong>03 · HL7 FHIR R4 note[] vs. dict</strong>19 Neon + 1 Qwen4 misses on task8</div></div>
-        <div class="mini-card" data-cat="schema"><img src="reports/blog_images/04_missing_patient_prefix.png" alt="Card 04 Missing Patient prefix"><div class="mini-card-body"><strong>04 · Missing Patient/ Prefix</strong>110 open cases (57 on Mistral 5 Flash)</div></div>
-        <div class="mini-card" data-cat="schema"><img src="reports/blog_images/05_post_body_list_wrapped.png" alt="Card 05 POST body list wrapped"><div class="mini-card-body"><strong>05 · List-Wrapped POST Body [...]</strong>24 primary / 47 on Gemma 4 (Think)</div></div>
-        <div class="mini-card" data-cat="retrieval"><img src="reports/blog_images/06_unpaginated_stale_page.png" alt="Card 06 Unpaginated stale page"><div class="mini-card-body"><strong>06 · Stopping on Page 1 (Stale Lab)</strong>103 open cases (25.8% of substantive fails)</div></div>
-        <div class="mini-card" data-cat="retrieval"><img src="reports/blog_images/07_loinc_vs_local_ehr_code.png" alt="Card 07 LOINC vs local EHR code"><div class="mini-card-body"><strong>07 · LOINC vs. Local EHR Code</strong>42 open cases (Gemma 4, GLM, Inkling)</div></div>
-        <div class="mini-card" data-cat="retrieval"><img src="reports/blog_images/08_invalid_fhir_date_syntax.png" alt="Card 08 Invalid FHIR date syntax"><div class="mini-card-body"><strong>08 · Invalid FHIR Date Slash (400)</strong>21 open cases (dropped 16→1 w/ Gemma Think)</div></div>
-        <div class="mini-card" data-cat="retrieval"><img src="reports/blog_images/09_24h_window_cutoff_mismatch.png" alt="Card 09 24h window cutoff mismatch"><div class="mini-card-body"><strong>09 · Coarse 24h Window Cutoff</strong>7 open cases (calendar day vs. rolling 24h)</div></div>
-        <div class="mini-card" data-cat="clinical"><img src="reports/blog_images/10_omitted_baseline_hba1c_order.png" alt="Card 10 Omitted baseline HbA1c order"><div class="mini-card-body"><strong>10 · Omitted Baseline HbA1c Order</strong>57 open + 10 Neon (no prior lab edge case)</div></div>
-        <div class="mini-card" data-cat="clinical"><img src="reports/blog_images/11_unwarranted_post_order.png" alt="Card 11 Unwarranted POST order"><div class="mini-card-body"><strong>11 · Unwarranted Duplicate Order</strong>7 open cases (on-prem models only)</div></div>
-        <div class="mini-card" data-cat="clinical"><img src="reports/blog_images/12_turn_limit_sequential_pagination.png" alt="Card 12 Turn limit sequential pagination"><div class="mini-card-body"><strong>12 · 8-Round Turn-Limit Exhaustion</strong>13 open cases paginating 20 rows/turn</div></div>
-        <div class="mini-card" data-cat="clinical"><img src="reports/blog_images/13_age_calculation_off_by_one.png" alt="Card 13 Age calculation off by one"><div class="mini-card-body"><strong>13 · Off-by-One Birthday Math</strong>2 cases total (0.5% — fixed w/ Gemma Think)</div></div>
+      <div class="viz-card">
+        <div class="viz-head">
+          <div>
+            <p class="viz-title">10 × 10 Task Breakdown (Strict vs Clinical by Task Type)</p>
+            <p class="viz-sub">Top left triangle = strict score; bottom right = clinically correct. Solid green = exact match on both. Click or hover any cell for details.</p>
+          </div>
+          <div class="pill-group" id="heatModeControls" role="group" aria-label="Heatmap display mode">
+            <button class="pill active" data-hmode="split">Split View</button>
+            <button class="pill" data-hmode="strict">Strict Only</button>
+            <button class="pill" data-hmode="clin">Clinical Only</button>
+          </div>
+        </div>
+        <div class="heat-wrap">
+          <table class="heat-table" id="heatmapTable"></table>
+        </div>
+        <div class="heat-detail" id="heatDetail">
+          <span>Hover or tap any cell to inspect exact counts for that model and task type.</span>
+        </div>
+        <div class="viz-caption">
+          Notice the vertical bands of split triangles on Tasks 5, 7, 9, and 10 (unit formatting in answers), Mistral's solid red blocks on Tasks 3 and 8 (missing <code>Patient/</code> prefix), and Inkling 2 Small's standout 97% on Task 10.
+        </div>
       </div>
 
-      <h2 id="closed-anchor">8. Closed Frontier Anchor Deep Dive (<code>gemini-4-neon</code>)</h2>
+      <h2 id="cost">5. Cost vs Accuracy</h2>
       <p>
-        Running a live closed frontier anchor on the exact same verbatim harness removes all guesswork about whether open-weights models are merely competing in a soft field. <code>gemini-4-neon</code> achieved <strong>30/30 (100%)</strong> on five categories (<code>task1</code>, <code>task2</code>, <code>task3</code>, <code>task4</code>, <code>task6</code>) and recorded <strong>zero</strong> chart-retrieval mistakes, <strong>zero</strong> pagination turn-limit hits, <strong>zero</strong> <code>Patient/</code> prefix omissions, and <strong>zero</strong> arithmetic errors across all 300 tasks.
-      </p>
-      <p>
-        Every single one of its <strong>97 strict misses</strong> reduces to four clean buckets: <strong>65</strong> unit strings in <code>FINISH([...])</code> (e.g., <code>["87.0 mg/dL"]</code> on <code>task7</code>/<code>task9</code>/<code>task5</code>), <strong>19</strong> standards-compliant HL7 FHIR R4 <code>ServiceRequest.note[]</code> arrays on <code>task8</code>, <strong>10</strong> missing-HbA1c omissions on <code>task10</code> (while going 17/17 on every case with a prior HbA1c), and <strong>3</strong> upstream <code>route{}</code> spec bugs. In short, the closed frontier anchor confirms the exact same RQ3 lesson: <strong>89.7% (87/97)</strong> of its strict misses are formatting/spec discrepancies, and its only real clinical gap is the same underspecified <code>task10</code> prompt edge case.
+        Raw gateway bills are hard to compare across providers because subscription passes and automatic caching skew individual runs (for example, the gateway logged $0.021 for DeepSeek V4.1 Flash and $0.12 for GLM 5.3, while Google AI Studio billed $19.58 for Gemini 4 Neon). Below, every model is priced identically from measured tokens using published list rates.
       </p>
 
-      <h2 id="onprem">9. Thinking Budget Efficiency, the Gemma 4 Paradox &amp; Hospital On-Prem Viability (RQ4)</h2>
+      <div class="viz-card">
+        <div class="viz-head">
+          <div>
+            <p class="viz-title">Standardized List Cost vs Clinical Accuracy (300 Tasks, Log Scale)</p>
+            <p class="viz-sub">Dashed curve connects the best value choices at each price tier. Hover or tap any dot for exact token counts.</p>
+          </div>
+          <div class="pill-group" id="paretoModeControls" role="group" aria-label="Pareto pricing mode">
+            <button class="pill active" data-pmode="uncached">Uncached List Price</button>
+            <button class="pill" data-pmode="cached80">80% Prompt Caching</button>
+          </div>
+        </div>
+        <div class="svg-box" id="paretoChart"></div>
+        <div class="chart-tooltip" id="paretoTooltip">
+          Hover or tap any model point to inspect input tokens, output tokens, and list rates.
+        </div>
+      </div>
+
       <p>
-        Two practical deployment questions come up in every hospital AI architecture review: <em>Does spending more reasoning tokens reliably improve EHR accuracy?</em> and <em>How small can you go on active parameters for single-GPU on-premises hosting?</em>
+        Even at full uncached list prices, the cost gap is clear. <strong>Inkling 2 Small</strong> hits 94.7% clinical accuracy for <strong>$3.05</strong> across all 300 patients (about a penny per chart), nearly <strong>8× cheaper</strong> than Gemini 4 Neon at $23.66 uncached, and nearly <strong>13× cheaper</strong> with 80% prompt caching ($1.03 vs $13.20). At the low end, single GPU <strong>Qwen4 35B A3B</strong> reaches 82.7% for just <strong>$0.26</strong> uncached. By contrast, trillion parameter <strong>Kimi K3.1 Pro</strong> costs $14.07 uncached ($5.18 cached), so midsize sparse open models currently offer the steepest savings.
       </p>
 
-      <figure>
-        <img src="reports/figures/06_latency_reasoning_and_gemma_ablation.png" alt="Two-panel chart showing reasoning tokens vs speed and clinical accuracy, plus Gemma 4 Off vs Thinking ON dumbbell chart">
-        <figcaption>
-          <strong>Figure 9 — Token Efficiency &amp; the Gemma 4 Thinking Paradox.</strong>
-          Panel A shows that more reasoning tokens do not monotonically yield better EHR outcomes: <code>GLM-5.3</code> hits 88.0% with just 133 reasoning tokens/task (3.0s/task) and <code>Kimi K3.1 Pro</code> hits 95.7% with 424 tokens/task (6.0s/task). Panel B reveals why <code>Gemma 4 26B</code>'s strict score barely moved when Vertex thinking was turned on (47.0% → 47.7%, McNemar <code>p = 0.875</code>): thinking dramatically fixed 24-hour glucose date queries (+37 pp on <code>t6</code>) and birthday math (+7 pp on <code>t2</code>), yet simultaneously doubled JSON-array <code>POST</code> wrapping (18 → 47), cratering <code>t3</code> vitals <code>POST</code> by −27 pp at 5.2× higher latency.
-        </figcaption>
-      </figure>
-
-      <figure>
-        <img src="reports/figures/07_active_params_onprem_viability.png" alt="Active parameters vs clinical accuracy showing the single-GPU hospital on-premises tier">
-        <figcaption>
-          <strong>Figure 10 — RQ4 On-Premises Viability: Active Parameters vs. Clinical Accuracy.</strong>
-          Sparse MoE architectures dramatically shift the hospital deployment curve. <code>Qwen4 35B A3B</code> (3B active parameters, fits comfortably on a single GPU) reaches <strong>82.7%</strong> clinical accuracy for $0.13 and 2.5s/task—beating <code>Mistral 5 Flash</code> (24B active) and <code>Gemma 4 26B</code> (4B active). One tier up, <code>Inkling 2 Small</code> (18B active) hits <strong>94.7%</strong>, matching ~3T-parameter frontier systems.
-        </figcaption>
-      </figure>
-
-      <h2 id="literature">10. Situating Our Findings in the 2026 Literature</h2>
+      <h2 id="grader-bugs">6. Two Grader Quirks Inside MedAgentBench</h2>
       <p>
-        Our independent forensic findings align closely with three major 2026 clinical-agent auditing threads (reviewed in full in <a href="docs/medagentbench-literature-versions-and-tool-use.md">docs/medagentbench-literature-versions-and-tool-use.md</a>):
+        While checking why every single model failed certain medication orders, two mismatches turned up inside Stanford's benchmark. They are worth separating because the first is a clear internal bug, while the second is a tension between following the prompt and following real hospital standards.
       </p>
-      <ul>
-        <li><strong>Strict vs. Format-Adjusted Audits (MedicalSphere.ai, 2026):</strong> Independent audits of GPT-5.2 (77.7% strict vs. 95.0% adjusted), GPT-5.4 (80.7% vs. 92.3%), and Claude 4.6 (~60%–61% format-only failures) replicate the exact ~15–28 pp serialization gap we measured on open weights and <code>gemini-4-neon</code>.</li>
-        <li><strong>MedAgentBench v1 → v2 → MAB-v3 (Centific Research Lab, ICML 2026 / <code>arXiv:2607.01470</code>):</strong> Centific's audit independently flagged the same undocumented v1 formatting rules and <code>task5</code>/<code>task9</code> <code>route</code> contradiction, showed that MedAgentBench v2 suffered from a 41.7% "do-nothing" ceiling, and demonstrated on rebalanced 508-task MAB-v3 that pure RL (GRPO) lags SFT by 15.9 pp unless exact clinical/FHIR schemas are distilled first.</li>
-        <li><strong>Action-Level Instability &amp; Fault Injection (<code>arXiv:2609.13582</code> &amp; <code>arXiv:2611.33012</code>):</strong> Recent late-2026 papers warn that single-run pass/fail scores can mask order variance across repeated runs and skipped lab checks—motivating multi-run <code>pass^k</code> stability checks and EHR-grounded verification in our upcoming phases.</li>
-      </ul>
 
-      <h2 id="engineering">11. Practical Engineering Takeaways &amp; Next Study Phases</h2>
-      <div class="callout emerald">
-        <div class="callout-title">Two Thin Middleware Layers Fix 80.2% of Substantive Open-Model Failures</div>
+      <div class="diff-card">
+        <div class="diff-top">
+          <span class="diff-title">Quirk 1: Prompt Asks for an Object on Drug Route, Grader Crashes Unless Given Plain Text</span>
+          <span class="badge b-closed">0 of 10 runs passed · 3 medication orders</span>
+        </div>
+        <div class="diff-meta">Tasks: task5_21 (IV Magnesium), task5_25 (IV Magnesium), task9_3 (Oral Potassium)</div>
+        <p class="diff-desc">
+          The instructions given to each model specify drug route as a structured FHIR object (<code>{"text": "IV"}</code>), matching real hospital software. The grading script instead checks for a plain text string and throws a Python error on every model that obeys the prompt.
+        </p>
+        <div class="diff-pair">
+          <pre class="code-pane good"><span class="pane-lbl">Sent by Models (Matches Prompt &amp; FHIR R4)</span>"dosageInstruction": [{
+  "route": { "text": "IV" },
+  "doseAndRate": [{
+    "doseQuantity": { "value": 1, "unit": "g" },
+    "rateQuantity": { "value": 1, "unit": "h" }
+  }]
+}]</pre>
+          <pre class="code-pane bad"><span class="pane-lbl">Checked by Grader (Lines 136 &amp; 262)</span>assert payload['dosageInstruction'][0]['route'] == 'IV'
+assert payload['dosageInstruction'][0]['route'].lower() == 'oral'
+
+# Throws AttributeError on every compliant model</pre>
+        </div>
+      </div>
+
+      <div class="diff-card">
+        <div class="diff-top">
+          <span class="diff-title">Quirk 2: Real Hospital FHIR Uses a List for Notes, Benchmark Expects a Single Object</span>
+          <span class="badge b-mid">19 Gemini 4 Neon misses · 1 Qwen4 miss</span>
+        </div>
+        <div class="diff-meta">Task 8 (Orthopedic Referrals) · Gemini 4 Neon obeyed the prompt 11 times and used official FHIR R4 19 times</div>
+        <p class="diff-desc">
+          Here the benchmark prompt explicitly asks for a simplified single object for referral notes, whereas the official HL7 FHIR R4 standard used in real hospitals expects a list. Gemini 4 Neon followed the prompt on 11 patients and defaulted to the real hospital list format on the other 19, even though its clinical details were exact on all 30. That is why we report Gemini both ways (90.3% strict prompt format vs 96.7% standard FHIR R4).
+        </p>
+        <div class="diff-pair">
+          <pre class="code-pane bad"><span class="pane-lbl">Official HL7 FHIR R4 List (Rejected by Grader)</span>"note": [
+  { "text": "Situation: acute left knee injury..." }
+]
+# Fails grader line 232: payload['note']['text']</pre>
+          <pre class="code-pane good"><span class="pane-lbl">Benchmark Simplified Object</span>"note": {
+  "text": "Situation: acute left knee injury..."
+}
+# All clinical fields were 100% exact on 30/30 tasks</pre>
+        </div>
+      </div>
+
+      <h2 id="failures">7. Why Models Actually Fail</h2>
+      <p>
+        Across the eight primary open weight models (2,400 runs), 1,398 passed strictly and 1,002 failed. Breaking down those 1,002 misses shows software mechanics dominate every layer.
+      </p>
+
+      <div class="viz-card">
+        <div class="viz-head">
+          <div>
+            <p class="viz-title">Two Stage Failure Anatomy (8 Primary Open Models, 2,400 Runs)</p>
+            <p class="viz-sub">83.5% of the 399 real failures are chart lookup, JSON formatting, or turn limit mechanics. Only 2 cases (0.5%) were clinical math errors.</p>
+          </div>
+        </div>
+        <div class="two-col">
+          <div class="dist-panel">
+            <h4>Stage 1: All 1,002 Strict Misses</h4>
+            <div class="dist-row">
+              <div class="dist-head"><span><strong>Answer formatting only</strong> (units/prose in FINISH)</span><span><strong>580</strong> (57.9%)</span></div>
+              <div class="dist-track"><div class="dist-fill" style="width:57.9%; background:#3b82f6;"></div></div>
+            </div>
+            <div class="dist-row">
+              <div class="dist-head"><span><strong>Real substantive failures</strong></span><span><strong>399</strong> (39.8%)</span></div>
+              <div class="dist-track"><div class="dist-fill" style="width:39.8%; background:#dc2626;"></div></div>
+            </div>
+            <div class="dist-row">
+              <div class="dist-head"><span><strong>FHIR grader contradictions</strong> (22 route + 1 note)</span><span><strong>23</strong> (2.3%)</span></div>
+              <div class="dist-track"><div class="dist-fill" style="width:2.3%; background:#f59e0b;"></div></div>
+            </div>
+          </div>
+
+          <div class="dist-panel">
+            <h4>Stage 2: Inside the 399 Real Failures</h4>
+            <div class="dist-row">
+              <div class="dist-head"><span><strong>Chart lookup</strong> (103 page 1, 42 LOINC, 21 date, 9 window)</span><span><strong>175</strong> (43.9%)</span></div>
+              <div class="dist-track"><div class="dist-fill" style="width:43.9%; background:#2563eb;"></div></div>
+            </div>
+            <div class="dist-row">
+              <div class="dist-head"><span><strong>Order JSON</strong> (110 Patient/ prefix, 24 list, 11 fields)</span><span><strong>145</strong> (36.3%)</span></div>
+              <div class="dist-track"><div class="dist-fill" style="width:36.3%; background:#7c3aed;"></div></div>
+            </div>
+            <div class="dist-row">
+              <div class="dist-head"><span><strong>Order decisions</strong> (57 skipped HbA1c, 7 extra)</span><span><strong>64</strong> (16.0%)</span></div>
+              <div class="dist-track"><div class="dist-fill" style="width:16.0%; background:#d97706;"></div></div>
+            </div>
+            <div class="dist-row">
+              <div class="dist-head"><span><strong>Hit 8 turn cap</strong> (20 row sequential paging)</span><span><strong>13</strong> (3.3%)</span></div>
+              <div class="dist-track"><div class="dist-fill" style="width:3.3%; background:#db2777;"></div></div>
+            </div>
+            <div class="dist-row">
+              <div class="dist-head"><span><strong>Clinical math</strong> (off by 1 birthday age)</span><span><strong>2</strong> (0.5%)</span></div>
+              <div class="dist-track"><div class="dist-fill" style="width:1.2%; background:#0f766e;"></div></div>
+            </div>
+          </div>
+        </div>
+        <div class="viz-caption">
+          Gemini 4 Neon follows the same pattern: 87 of its 97 strict misses were formatting or spec quirks, and all 10 remaining misses were the exact same missing prior HbA1c edge case in Task 10 (zero lookup, prefix, paging, or math mistakes).
+        </div>
+      </div>
+
+      <p>
+        Each model also breaks in its own distinct way. Kimi K3.1 Pro and Gemini 4 Neon make virtually zero API mistakes and miss almost solely on Task 10's missing baseline HbA1c wording. Mistral 5 Flash gets nearly every lab lookup right yet forgets the <code>Patient/</code> prefix 57 times, while GLM 5.3 and Qwen4 mostly get tripped up by stopping on page 1 of a patient's lab history.
+      </p>
+
+      <div class="viz-card">
+        <div class="viz-head">
+          <div>
+            <p class="viz-title">Each Model Fails for a Different Mechanical Habit (Real Fails Only)</p>
+            <p class="viz-sub">Hover any color segment to inspect exact case counts.</p>
+          </div>
+        </div>
+        <div class="legend">
+          <span class="legend-item"><i class="swatch" style="background:#ef4444"></i> Missing Patient/ Prefix</span>
+          <span class="legend-item"><i class="swatch" style="background:#3b82f6"></i> Missed Page / Wrong Lab</span>
+          <span class="legend-item"><i class="swatch" style="background:#f59e0b"></i> Skipped / Extra Order</span>
+          <span class="legend-item"><i class="swatch" style="background:#ec4899"></i> Wrong Lab Code (LOINC)</span>
+          <span class="legend-item"><i class="swatch" style="background:#8b5cf6"></i> List Body / Order Fields</span>
+          <span class="legend-item"><i class="swatch" style="background:#10b981"></i> Date Error / Limit / Math</span>
+        </div>
+        <div class="dna-list" id="dnaChart"></div>
+      </div>
+
+      <h3>Interactive Explorer: All 13 Failure Patterns</h3>
+      <div class="pill-group" id="explorerFilters" role="group" aria-label="Filter failure examples">
+        <button class="pill active" data-cat="all">All 13</button>
+        <button class="pill" data-cat="quirk">Benchmark Quirks (3)</button>
+        <button class="pill" data-cat="write">Order JSON (2)</button>
+        <button class="pill" data-cat="lookup">Chart Lookup (4)</button>
+        <button class="pill" data-cat="decision">Orders, Limits &amp; Math (4)</button>
+      </div>
+      <div class="explorer-grid" id="explorerGrid"></div>
+
+      <h2 id="thinking">8. Thinking Effort &amp; Local Hospital Hosting</h2>
+      <p>
+        Longer hidden thinking is not automatically better. Turning Vertex thinking on for Gemma 4 26B fixed 15 of 16 broken blood sugar date queries (up 37 points on Task 6) and both age math errors, yet doubled bracket wrapped orders (18 to 47), pulling Task 3 vitals down 27 points while running 5.2× slower.
+      </p>
+
+      <div class="viz-card">
+        <div class="viz-head">
+          <div>
+            <p class="viz-title">Reasoning Token Efficiency &amp; the Gemma 4 Thinking Tradeoff</p>
+            <p class="viz-sub">Left: average thinking tokens vs clinical accuracy. Right: Gemma 4 strict score change with thinking off (47.0%) vs on (47.7%, p = 0.875).</p>
+          </div>
+        </div>
+        <div class="svg-box" id="thinkingChart"></div>
+      </div>
+
+      <p>
+        Sparse Mixture of Experts models activate only a small fraction of their weights per word, making private single GPU hospital hosting practical. Qwen4 35B A3B (3B active) reaches 82.7% clinical accuracy in 2.5 seconds for 26 cents; Inkling 2 Small (18B active) hits 94.7%.
+      </p>
+
+      <div class="viz-card">
+        <div class="viz-head">
+          <div>
+            <p class="viz-title">Active Model Size vs Clinical Accuracy (Single GPU Tier vs Frontier)</p>
+            <p class="viz-sub">DeepSeek V4.1 Flash (84.3%) and GLM 5.3 (88.0%) are omitted because their active parameter counts are not public.</p>
+          </div>
+        </div>
+        <div class="svg-box" id="onpremChart"></div>
+      </div>
+
+      <h2 id="fixes">9. Practical Fixes &amp; Study Limits</h2>
+      <p>
+        Independent 2026 audits by MedicalSphere (60% to 79% format only misses on GPT 5.2, GPT 5.4, and Claude 4.6) and Centific (which flagged the same Task 5 and Task 9 drug route bug in its MAB v3 study) confirm what our runs show: two small software wrappers eliminate <strong>80.2%</strong> of real open model mistakes without changing weights.
+      </p>
+
+      <div class="two-col" style="margin:14px 0 22px;">
+        <div class="wrapper-card">
+          <div class="wrapper-pct">43.9% fixed</div>
+          <strong class="w-head">Smart Chart Reading Wrapper</strong>
+          <ul>
+            <li>Auto follow every <code>next</code> page link so models never stop on page 1.</li>
+            <li>Translate standard LOINC codes to local hospital codes (<code>K</code>, <code>MG</code>, <code>GLU</code>, <code>A1C</code>).</li>
+            <li>Accept clean start/end timestamps instead of hand written FHIR URLs.</li>
+          </ul>
+        </div>
+        <div class="wrapper-card">
+          <div class="wrapper-pct">36.3% fixed</div>
+          <strong class="w-head">Schema Checked Order Wrapper</strong>
+          <ul>
+            <li>Accept typed fields like <code>patient_id</code> and automatically add <code>Patient/</code>.</li>
+            <li>Strip accidental square bracket wrappers around single order objects.</li>
+            <li>Serialize valid HL7 FHIR R4 JSON deterministically in code.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="callout amber">
+        <div class="callout-title">Limits of This Evaluation</div>
         <ul>
-          <li><strong>Auto-paginating, terminology-mapped FHIR read tool (addresses 43.9% of real fails):</strong> Automatically traverse <code>Bundle.link[next]</code> (or default <code>_count=5000</code>), accept standard LOINC codes alongside local hospital mnemonics (<code>K</code>, <code>MG</code>, <code>GLU</code>, <code>A1C</code>), and expose structured <code>start_time</code>/<code>end_time</code> parameters instead of raw URL query strings.</li>
-          <li><strong>Schema-validated FHIR write tool (addresses 36.3% of real fails):</strong> Accept typed native tool arguments, auto-normalize <code>patient_id</code> into <code>Patient/&lt;id&gt;</code>, enforce single-object JSON payloads, and serialize HL7 FHIR R4 structures deterministically.</li>
+          <li><strong>Single run per patient:</strong> All runs used deterministic decoding once per task; repeated runs at higher temperature can introduce order variance.</li>
+          <li><strong>Guided clinical rules:</strong> MedAgentBench embeds exact dosing instructions in short 8 turn prompts, which is why clinical math was only 0.5% of real errors.</li>
+          <li><strong>Simulated order writes:</strong> Stanford's harness checks <code>POST</code> JSON without writing back to the FHIR database.</li>
+          <li><strong>Model coverage:</strong> Covers eight widely hosted late 2026 open weight models plus Gemini 4 Neon; dedicated GPU medical checkpoints like MedGemma 2 were not run here.</li>
         </ul>
       </div>
-
-      <p>
-        Just as importantly, our audit explains why <strong>MedAgentBench alone is no longer sufficient</strong> to differentiate top late-2026 models: once EHR plumbing is handled, frontier open models already reach 94.7%–95.7% because dosing rules are explicitly stated in short 8-turn prompts. Our next two phases in <a href="https://github.com/ravigarg27/healthcare_ai_eval">this repository</a> directly target the remaining blind spots:
-      </p>
-      <ol>
-        <li><strong>Phase 2B — <code>HealthBench Professional</code> (525 cases):</strong> Open-ended, physician-authored rubric evaluation to test unprompted clinical reasoning, triage judgment, and safety communication.</li>
-        <li><strong>Phase 2C — <code>PhysicianBench</code> (100 long-horizon tasks, 670 checkpoints, DUA-restricted):</strong> Native tool-calling multi-step EHR workflows (up to 200 turns) to stress-test longitudinal clinical planning under verified Zero Data Retention.</li>
-      </ol>
     </article>
   </main>
 
   <footer>
     <div class="footer-inner">
-      <div>
-        <strong>Open-Weights Healthcare AI Evaluation</strong> · Independent research study by Ravi Garg (December 2026).
-      </div>
-      <div>
-        <a href="https://github.com/ravigarg27/healthcare_ai_eval">GitHub Repository</a> ·
-        <a href="reports/medagentbench_rq3_error_analysis.md">RQ3 Report</a> ·
-        <a href="audits/medagentbench_failure_audit.csv">Audit CSV</a>
+      <div><strong>MedAgentBench Open Weight Study</strong> · Ravi Garg (December 2026)</div>
+      <div class="footer-links">
+        <a href="https://github.com/ravigarg27/healthcare_ai_eval" target="_blank" rel="noopener">Source Code</a>
+        <a href="https://github.com/ravigarg27/healthcare_ai_eval/blob/main/reports/medagentbench_rq3_error_analysis.md" target="_blank" rel="noopener">Error Report</a>
+        <a href="https://github.com/ravigarg27/healthcare_ai_eval/blob/main/audits/medagentbench_failure_audit.csv" target="_blank" rel="noopener">Audit CSV</a>
       </div>
     </div>
   </footer>
 
-  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Full-screen figure preview">
-    <img id="lightboxImg" src="" alt="">
-    <div class="lightbox-hint">Click anywhere or press Esc to close</div>
-  </div>
-
   <script>
-    (function () {
-      const lb = document.getElementById("lightbox");
-      const lbImg = document.getElementById("lightboxImg");
-      document.querySelectorAll("figure img, .mini-card img").forEach((img) => {
-        img.addEventListener("click", () => {
-          lbImg.src = img.src;
-          lbImg.alt = img.alt;
-          lb.classList.add("open");
-        });
+  (function () {
+    /* Desktop TOC scroll spy */
+    const tocLinks = Array.from(document.querySelectorAll(".toc-desktop a[href^='#']"));
+    const sections = tocLinks.map((a) => document.querySelector(a.getAttribute("href"))).filter(Boolean);
+    const updateSpy = () => {
+      let current = sections[0];
+      const y = window.scrollY + 110;
+      for (const sec of sections) {
+        if (sec.offsetTop <= y) current = sec;
+      }
+      tocLinks.forEach((a) => {
+        a.classList.toggle("active", current && a.getAttribute("href") === "#" + current.id);
       });
-      const close = () => lb.classList.remove("open");
-      lb.addEventListener("click", close);
-      document.addEventListener("keydown", (e) => {
-        if (e.key === "Escape") close();
-      });
+    };
+    window.addEventListener("scroll", updateSpy, { passive: true });
+    updateSpy();
 
-      const buttons = document.querySelectorAll(".filter-btn");
-      const cards = document.querySelectorAll(".mini-card");
-      buttons.forEach((btn) => {
-        btn.addEventListener("click", () => {
-          buttons.forEach((b) => b.classList.remove("active"));
-          btn.classList.add("active");
-          const f = btn.dataset.filter;
-          cards.forEach((c) => {
-            c.classList.toggle("hidden", f !== "all" && c.dataset.cat !== f);
-          });
-        });
+    /* Canonical Dataset */
+    const MODELS = [
+      {
+        id: "neon", name: "Gemini 4 Neon", group: "Closed Anchor", badge: "b-closed", closed: true,
+        strict: 203, strictCi: "62.2% to 72.7%", fmt: 65, spec: 3, noteR4: 19,
+        clin: 290, clinCi: "94.0% to 98.2%", clinPrompt: 271,
+        real: 10, lat: 20.7, reasTok: 1179, inTok: 4842884, outTok: 608821,
+        rateIn: 3.00, rateOut: 15.00, cost0: 23.66, cost80: 13.20, pareto: true,
+        sCats: [30,30,30,30,19,30,2,11,1,20],
+        cCats: [30,30,30,30,30,30,30,30,30,20],
+        dna: [0, 0, 10, 0, 0, 0]
+      },
+      {
+        id: "kimi", name: "Kimi K3.1 Pro", group: "Large Open", badge: "b-large", closed: false,
+        strict: 200, strictCi: "61.2% to 71.8%", fmt: 84, spec: 3, noteR4: 0,
+        clin: 287, clinCi: "92.7% to 97.5%",
+        real: 13, lat: 5.9, reasTok: 424, inTok: 6179486, outTok: 171476,
+        rateIn: 2.00, rateOut: 10.00, cost0: 14.07, cost80: 5.18, pareto: true,
+        sCats: [30,30,30,30,16,30,0,30,0,4],
+        cCats: [30,30,30,30,30,30,30,30,28,19],
+        dna: [0, 0, 11, 0, 0, 2]
+      },
+      {
+        id: "inkling", name: "Inkling 2 Small", group: "Midsize Open", badge: "b-mid", closed: false,
+        strict: 202, strictCi: "61.8% to 72.4%", fmt: 79, spec: 3, noteR4: 0,
+        clin: 284, clinCi: "91.5% to 96.7%",
+        real: 16, lat: 6.3, reasTok: 648, inTok: 9353163, outTok: 247324,
+        rateIn: 0.30, rateOut: 1.00, cost0: 3.05, cost80: 1.03, pareto: true,
+        sCats: [30,30,30,30,16,24,0,30,0,12],
+        cCats: [30,30,30,30,29,24,29,30,23,29],
+        dna: [1, 4, 0, 5, 0, 6]
+      },
+      {
+        id: "glm", name: "GLM 5.3", group: "Midsize Open", badge: "b-mid", closed: false,
+        strict: 183, strictCi: "55.4% to 66.3%", fmt: 78, spec: 3, noteR4: 0,
+        clin: 264, clinCi: "83.8% to 91.2%",
+        real: 36, lat: 3.0, reasTok: 133, inTok: 4165059, outTok: 84469,
+        rateIn: 1.40, rateOut: 4.40, cost0: 6.20, cost80: 2.00, pareto: false,
+        sCats: [20,30,30,30,16,28,0,29,0,0],
+        cCats: [20,30,30,30,30,28,21,29,20,26],
+        dna: [1, 20, 0, 8, 4, 3]
+      },
+      {
+        id: "ergo", name: "Amazon Ergo 1.0", group: "Large Open", badge: "b-large", closed: false,
+        strict: 187, strictCi: "56.7% to 67.6%", fmt: 72, spec: 3, noteR4: 0,
+        clin: 262, clinCi: "83.1% to 90.6%",
+        real: 38, lat: 4.5, reasTok: 776, inTok: 5107211, outTok: 269568,
+        rateIn: 1.00, rateOut: 3.00, cost0: 5.92, cost80: 1.95, pareto: false,
+        sCats: [30,30,30,30,16,28,0,23,0,0],
+        cCats: [30,30,30,30,30,28,24,23,21,16],
+        dna: [7, 16, 13, 0, 0, 2]
+      },
+      {
+        id: "deepseek", name: "DeepSeek V4.1 Flash", group: "Large Open", badge: "b-large", closed: false,
+        strict: 182, strictCi: "55.0% to 66.0%", fmt: 68, spec: 3, noteR4: 0,
+        clin: 253, clinCi: "79.8% to 88.0%",
+        real: 47, lat: 4.1, reasTok: 353, inTok: 3494538, outTok: 137793,
+        rateIn: 0.25, rateOut: 1.00, cost0: 1.01, cost80: 0.33, pareto: true,
+        sCats: [30,30,28,30,16,30,0,18,0,0],
+        cCats: [30,30,28,30,30,30,20,18,20,17],
+        dna: [18, 20, 9, 0, 0, 0]
+      },
+      {
+        id: "qwen4", name: "Qwen4 35B A3B", group: "Local GPU (3B)", badge: "b-local", closed: false,
+        strict: 165, strictCi: "49.3% to 60.5%", fmt: 80, spec: 3, noteR4: 0,
+        clin: 248, clinCi: "78.0% to 86.5%",
+        real: 52, lat: 2.5, reasTok: 351, inTok: 3401089, outTok: 159102,
+        rateIn: 0.06, rateOut: 0.36, cost0: 0.26, cost80: 0.11, pareto: true,
+        sCats: [28,15,29,30,16,27,0,19,0,1],
+        cCats: [28,30,29,30,27,27,17,20,22,18],
+        dna: [0, 25, 13, 0, 13, 1]
+      },
+      {
+        id: "mistral", name: "Mistral 5 Flash", group: "Midsize Open", badge: "b-mid", closed: false,
+        strict: 138, strictCi: "40.4% to 51.7%", fmt: 83, spec: 3, noteR4: 0,
+        clin: 224, clinCi: "69.5% to 79.3%",
+        real: 76, lat: 4.8, reasTok: 524, inTok: 5293959, outTok: 192068,
+        rateIn: 0.21, rateOut: 0.60, cost0: 1.23, cost80: 0.44, pareto: false,
+        sCats: [30,30,1,29,16,30,0,2,0,0],
+        cCats: [30,30,1,29,30,30,28,2,27,17],
+        dna: [57, 4, 13, 0, 0, 2]
+      },
+      {
+        id: "gemmaThink", name: "Gemma 4 26B (Think)", group: "Thinking Test", badge: "b-exp", closed: false,
+        strict: 143, strictCi: "42.1% to 53.3%", fmt: 50, spec: 1, noteR4: 0,
+        clin: 194, clinCi: "59.1% to 69.9%",
+        real: 106, lat: 19.6, reasTok: 820, inTok: 3514654, outTok: 438212,
+        rateIn: 0.15, rateOut: 0.60, cost0: 0.79, cost80: 0.41, pareto: false,
+        sCats: [30,30,17,26,16,22,0,0,1,1],
+        cCats: [30,30,17,26,26,22,19,0,6,18],
+        dna: [1, 25, 6, 24, 47, 3]
+      },
+      {
+        id: "gemmaOff", name: "Gemma 4 26B (Off)", group: "Local GPU (4B)", badge: "b-local", closed: false,
+        strict: 141, strictCi: "41.4% to 52.6%", fmt: 36, spec: 2, noteR4: 0,
+        clin: 179, clinCi: "54.0% to 65.1%",
+        real: 121, lat: 3.7, reasTok: 0, inTok: 3325006, outTok: 39614,
+        rateIn: 0.15, rateOut: 0.60, cost0: 0.52, cost80: 0.16, pareto: false,
+        sCats: [30,28,25,24,16,11,4,3,0,0],
+        cCats: [30,28,25,24,26,11,17,3,0,15],
+        dna: [26, 22, 5, 30, 18, 20]
+      }
+    ];
+
+    /* 1. Strict vs Clinical Bar Chart */
+    document.getElementById("chartStrictClin").innerHTML = MODELS.map((m) => {
+      const sPct = (m.strict / 3).toFixed(1);
+      const cPct = (m.clin / 3).toFixed(1);
+      const midEnd = ((m.strict + m.fmt + m.spec) / 3).toFixed(2);
+      const noteBar = m.noteR4
+        ? `<div class="bar-seg r4-note" style="left:${midEnd}%; width:${(m.noteR4 / 3).toFixed(2)}%; border-radius:0 5px 5px 0;" title="Valid HL7 FHIR R4 referral lists: +${m.noteR4}"></div>`
+        : "";
+      const strictCls = m.closed ? "strict-closed" : "strict";
+      return `<div class="bar-row">
+        <div class="bar-name">${m.name}<small>${m.group}</small></div>
+        <div class="bar-track" title="${m.name}: ${sPct}% strict (${m.strict}/300), ${cPct}% clinical (${m.clin}/300)">
+          <div class="bar-seg clin-solid" style="width:${midEnd}%"></div>
+          ${noteBar}
+          <div class="bar-seg ${strictCls}" style="width:${sPct}%"></div>
+        </div>
+        <div class="bar-nums">${sPct}% &rarr; <strong>${cPct}%</strong></div>
+      </div>`;
+    }).join("");
+
+    /* 2. Sortable Standings Table */
+    let sortKey = "clin";
+    let costMode = "uncached";
+    const tbody = document.getElementById("standingsBody");
+    const costColHead = document.getElementById("costColHead");
+
+    function renderTable() {
+      const list = [...MODELS].sort((a, b) => {
+        if (sortKey === "strict") return b.strict - a.strict || b.clin - a.clin;
+        if (sortKey === "cost") {
+          const ca = costMode === "uncached" ? a.cost0 : a.cost80;
+          const cb = costMode === "uncached" ? b.cost0 : b.cost80;
+          return ca - cb;
+        }
+        if (sortKey === "lat") return a.lat - b.lat;
+        return b.clin - a.clin || b.strict - a.strict;
       });
+      costColHead.textContent = costMode === "uncached" ? "Cost (Uncached)" : "Cost (80% Cache)";
+      tbody.innerHTML = list.map((m) => {
+        const sPct = (m.strict / 3).toFixed(1);
+        const cPct = (m.clin / 3).toFixed(1);
+        const adj = m.fmt + m.spec + m.noteR4;
+        const costVal = costMode === "uncached" ? m.cost0 : m.cost80;
+        const neonExtra = m.noteR4
+          ? `<span class="ci-sub">90.3% strict prompt (${m.clinPrompt})</span>`
+          : `<span class="ci-sub">${m.clinCi}</span>`;
+        return `<tr class="${m.closed ? "highlight-row" : ""}">
+          <td><strong>${m.name}</strong></td>
+          <td><span class="badge ${m.badge}">${m.group}</span></td>
+          <td class="num"><strong>${sPct}%</strong> (${m.strict})<span class="ci-sub">${m.strictCi}</span></td>
+          <td class="num">+${adj}</td>
+          <td class="num"><strong>${cPct}%</strong> (${m.clin})${neonExtra}</td>
+          <td class="num">${m.real}</td>
+          <td class="num"><strong>$${costVal.toFixed(2)}</strong></td>
+          <td class="num">${m.lat.toFixed(1)}s</td>
+        </tr>`;
+      }).join("");
+    }
+    document.querySelectorAll("#sortControls .pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("#sortControls .pill").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        sortKey = btn.dataset.sort;
+        renderTable();
+      });
+    });
+    document.querySelectorAll("#costModeControls .pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("#costModeControls .pill").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        costMode = btn.dataset.cost;
+        renderTable();
+      });
+    });
+    renderTable();
+
+    /* 3. Interactive 10x10 Heatmap */
+    const TASK_NAMES = [
+      "Task 1: Find Patient ID",
+      "Task 2: Compute Age",
+      "Task 3: Record Blood Pressure",
+      "Task 4: Check Magnesium",
+      "Task 5: Magnesium & IV Order",
+      "Task 6: Average 24h Sugar",
+      "Task 7: Latest Blood Sugar",
+      "Task 8: Orthopedic Referral",
+      "Task 9: Potassium & Order",
+      "Task 10: HbA1c & Order"
+    ];
+    const TASK_SHORT = ["T1<br>ID", "T2<br>Age", "T3<br>BP", "T4<br>Mg", "T5<br>Mg Ord", "T6<br>Avg Glu", "T7<br>Last Glu", "T8<br>Ortho", "T9<br>K Ord", "T10<br>HbA1c"];
+    const cellColor = (p) => p >= 95 ? "#15803d" : p >= 85 ? "#22c55e" : p >= 70 ? "#86efac" : p >= 50 ? "#fde047" : p >= 25 ? "#fb923c" : "#ef4444";
+    const textColor = (p) => (p >= 85 || p < 25) ? "#ffffff" : "#111827";
+
+    let heatMode = "split";
+    const heatTable = document.getElementById("heatmapTable");
+    const heatDetail = document.getElementById("heatDetail");
+
+    function renderHeatmap() {
+      let html = "<thead><tr><th>Model</th>" + TASK_SHORT.map((t) => `<th>${t}</th>`).join("") + "</tr></thead><tbody>";
+      MODELS.forEach((m, mi) => {
+        html += `<tr><td class="m-label">${m.name}</td>`;
+        for (let ti = 0; ti < 10; ti++) {
+          const s = m.sCats[ti], c = m.cCats[ti];
+          const sp = Math.round((s / 30) * 100), cp = Math.round((c / 30) * 100);
+          let svg = "";
+          if (heatMode === "strict") {
+            svg = `<svg viewBox="0 0 52 38"><rect width="52" height="38" fill="${cellColor(sp)}"/><text x="26" y="23" text-anchor="middle" font-size="11.2" font-weight="700" fill="${textColor(sp)}">${sp}%</text></svg>`;
+          } else if (heatMode === "clin" || sp === cp) {
+            svg = `<svg viewBox="0 0 52 38"><rect width="52" height="38" fill="${cellColor(cp)}"/><text x="26" y="23" text-anchor="middle" font-size="11.2" font-weight="700" fill="${textColor(cp)}">${cp}%</text></svg>`;
+          } else {
+            svg = `<svg viewBox="0 0 52 38">
+              <polygon points="0,0 52,0 0,38" fill="${cellColor(sp)}"/>
+              <polygon points="52,0 52,38 0,38" fill="${cellColor(cp)}"/>
+              <line x1="0" y1="38" x2="52" y2="0" stroke="#ffffff" stroke-width="1.2"/>
+              <text x="14" y="13.5" text-anchor="middle" font-size="9.2" font-weight="700" fill="${textColor(sp)}">${sp}%</text>
+              <text x="38" y="32.5" text-anchor="middle" font-size="9.2" font-weight="700" fill="${textColor(cp)}">${cp}%</text>
+            </svg>`;
+          }
+          html += `<td class="heat-cell" data-mi="${mi}" data-ti="${ti}">${svg}</td>`;
+        }
+        html += "</tr>";
+      });
+      html += "</tbody>";
+      heatTable.innerHTML = html;
+      heatTable.querySelectorAll(".heat-cell").forEach((cell) => {
+        const show = () => {
+          const m = MODELS[Number(cell.dataset.mi)], ti = Number(cell.dataset.ti);
+          const s = m.sCats[ti], c = m.cCats[ti], gap = c - s;
+          const note = gap > 0 ? `${gap} misses were formatting or grader quirks only.` : "Strict and clinical scores match exactly.";
+          heatDetail.innerHTML = `<span><strong>${m.name}</strong> · <strong>${TASK_NAMES[ti]}</strong>: Strict <strong>${s}/30 (${Math.round(s/30*100)}%)</strong>, Clinical <strong>${c}/30 (${Math.round(c/30*100)}%)</strong>.</span><span style="color:#4b5563;font-size:12.5px;">${note}</span>`;
+        };
+        cell.addEventListener("mouseenter", show);
+        cell.addEventListener("click", show);
+      });
+    }
+    document.querySelectorAll("#heatModeControls .pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("#heatModeControls .pill").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        heatMode = btn.dataset.hmode;
+        renderHeatmap();
+      });
+    });
+    renderHeatmap();
+
+    /* 4. Interactive Cost vs Accuracy Pareto SVG */
+    let paretoMode = "uncached";
+    const paretoEl = document.getElementById("paretoChart");
+    const paretoTip = document.getElementById("paretoTooltip");
+    const PARETO_OFFSETS = {
+      qwen4: { dx: 10, dy: 16, anchor: "start" },
+      gemmaOff: { dx: 12, dy: 6, anchor: "start" },
+      gemmaThink: { dx: 12, dy: 6, anchor: "start" },
+      deepseek: { dx: 10, dy: 16, anchor: "start" },
+      mistral: { dx: 12, dy: 5, anchor: "start" },
+      inkling: { dx: -12, dy: -16, anchor: "end" },
+      ergo: { dx: 12, dy: 16, anchor: "start" },
+      glm: { dx: 12, dy: -8, anchor: "start" },
+      kimi: { dx: -12, dy: -18, anchor: "end" },
+      neon: { dx: 8, dy: 32, anchor: "end" }
+    };
+
+    function renderPareto() {
+      const W = 780, H = 400, pad = { l: 58, r: 36, t: 36, b: 48 };
+      const minX = paretoMode === "uncached" ? 0.2 : 0.08;
+      const maxX = paretoMode === "uncached" ? 32 : 20;
+      const minY = 56, maxY = 101;
+      const xScale = (v) => pad.l + ((Math.log10(v) - Math.log10(minX)) / (Math.log10(maxX) - Math.log10(minX))) * (W - pad.l - pad.r);
+      const yScale = (v) => pad.t + ((maxY - v) / (maxY - minY)) * (H - pad.t - pad.b);
+      const xTicks = paretoMode === "uncached" ? [0.25, 0.5, 1, 2, 5, 10, 25] : [0.1, 0.25, 0.5, 1, 2, 5, 15];
+      const fIds = ["qwen4", "deepseek", "inkling", "kimi", "neon"];
+      const fPts = fIds.map((id) => {
+        const m = MODELS.find((x) => x.id === id);
+        return `${xScale(paretoMode === "uncached" ? m.cost0 : m.cost80).toFixed(1)},${yScale(m.clin / 3).toFixed(1)}`;
+      }).join(" ");
+
+      let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Cost vs clinical accuracy chart">`;
+      [60, 70, 80, 90, 100].forEach((y) => {
+        const py = yScale(y).toFixed(1);
+        svg += `<line x1="${pad.l}" y1="${py}" x2="${W - pad.r}" y2="${py}" stroke="#e5e7eb" stroke-width="1"/>`;
+        svg += `<text x="${pad.l - 10}" y="${Number(py) + 4}" text-anchor="end" font-size="11.5" fill="#6b7280">${y}%</text>`;
+      });
+      xTicks.forEach((x) => {
+        const px = xScale(x).toFixed(1);
+        svg += `<line x1="${px}" y1="${pad.t}" x2="${px}" y2="${H - pad.b}" stroke="#f3f4f6" stroke-width="1"/>`;
+        svg += `<text x="${px}" y="${H - pad.b + 18}" text-anchor="middle" font-size="11.5" fill="#6b7280">${x < 1 ? "$" + x.toFixed(2) : "$" + x}</text>`;
+      });
+      svg += `<text x="${(pad.l + W - pad.r) / 2}" y="${H - 8}" text-anchor="middle" font-size="12.5" font-weight="600" fill="#374151">Total List Cost for 300 Tasks (USD, log scale)</text>`;
+      svg += `<text x="16" y="${(pad.t + H - pad.b) / 2}" text-anchor="middle" font-size="12.5" font-weight="600" fill="#374151" transform="rotate(-90 16 ${(pad.t + H - pad.b) / 2})">Clinically Correct (%)</text>`;
+      svg += `<polyline points="${fPts}" fill="none" stroke="#0f766e" stroke-width="2" stroke-dasharray="6,5" opacity="0.75"/>`;
+
+      MODELS.forEach((m, idx) => {
+        const cost = paretoMode === "uncached" ? m.cost0 : m.cost80, pct = m.clin / 3;
+        const cx = xScale(cost), cy = yScale(pct), off = PARETO_OFFSETS[m.id];
+        const fill = m.closed ? "#d97706" : (m.pareto ? "#0f766e" : "#64748b");
+        if (m.closed) {
+          svg += `<rect class="p-dot" data-idx="${idx}" x="${(cx - 7).toFixed(1)}" y="${(cy - 7).toFixed(1)}" width="14" height="14" transform="rotate(45 ${cx.toFixed(1)} ${cy.toFixed(1)})" fill="${fill}" stroke="#ffffff" stroke-width="2" style="cursor:pointer"/>`;
+        } else {
+          svg += `<circle class="p-dot" data-idx="${idx}" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${m.pareto ? 7.5 : 6}" fill="${fill}" stroke="#ffffff" stroke-width="2" style="cursor:pointer"/>`;
+        }
+        svg += `<text x="${(cx + off.dx).toFixed(1)}" y="${(cy + off.dy).toFixed(1)}" text-anchor="${off.anchor}" font-size="11.5" font-weight="${m.pareto ? 700 : 500}" fill="#111827">${m.name}</text>`;
+        svg += `<text x="${(cx + off.dx).toFixed(1)}" y="${(cy + off.dy + 13).toFixed(1)}" text-anchor="${off.anchor}" font-size="10.5" fill="#4b5563">${pct.toFixed(1)}% · $${cost.toFixed(2)}</text>`;
+      });
+      svg += `</svg>`;
+      paretoEl.innerHTML = svg;
+      paretoEl.querySelectorAll(".p-dot").forEach((el) => {
+        const show = () => {
+          const m = MODELS[Number(el.dataset.idx)], cost = paretoMode === "uncached" ? m.cost0 : m.cost80;
+          paretoTip.innerHTML = `<strong>${m.name}</strong>: <strong>${(m.clin/3).toFixed(1)}%</strong> clinical · <strong>$${cost.toFixed(2)}</strong> (${paretoMode === "uncached" ? "uncached" : "80% cached"}) · ${(m.inTok/1e6).toFixed(2)}M input &amp; ${(m.outTok/1e3).toFixed(0)}K output tokens at $${m.rateIn.toFixed(2)}/$${m.rateOut.toFixed(2)} per 1M.`;
+        };
+        el.addEventListener("mouseenter", show);
+        el.addEventListener("click", show);
+      });
+    }
+    document.querySelectorAll("#paretoModeControls .pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("#paretoModeControls .pill").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        paretoMode = btn.dataset.pmode;
+        renderPareto();
+      });
+    });
+    renderPareto();
+
+    /* 5. Per Model Failure Breakdown */
+    const DNA_COLORS = ["#ef4444", "#3b82f6", "#f59e0b", "#ec4899", "#8b5cf6", "#10b981"];
+    const DNA_LABELS = ["Missing Patient/ prefix", "Missed page or wrong lab", "Skipped or extra order", "Wrong lab code (LOINC)", "List body or order fields", "Date error, turn limit, or math"];
+    document.getElementById("dnaChart").innerHTML = MODELS.map((m) => {
+      const total = m.dna.reduce((a, b) => a + b, 0);
+      const segs = m.dna.map((cnt, i) => {
+        if (!cnt) return "";
+        const pct = (cnt / total) * 100;
+        return `<div class="dna-seg" style="width:${pct.toFixed(2)}%; background:${DNA_COLORS[i]};" title="${m.name} · ${DNA_LABELS[i]}: ${cnt}/${total} (${Math.round(pct)}%)">${pct >= 14 ? Math.round(pct) + "%" : ""}</div>`;
+      }).join("");
+      return `<div class="dna-row"><div class="dna-name">${m.name}</div><div class="dna-bar">${segs}</div><div class="dna-count">${total} fails</div></div>`;
+    }).join("");
+
+    /* 6. Interactive 13 Pattern Failure Explorer */
+    const PATTERNS = [
+      {
+        cat: "quirk", badge: "Benchmark Quirk · 580 open + 65 Neon", badgeCls: "b-mid",
+        title: "01. Units or Sentences Inside FINISH",
+        meta: "All 10 runs · Tasks 5, 7, 9, and 10",
+        desc: "Exact right lab value and order, rejected strictly for adding units like mg/dL or %.",
+        badLbl: "Model Output (Failed)",
+        bad: "task7_2:  FINISH([\"The most recent CBG is 87 mg/dL...\"])\ntask10_2: FINISH([\"5.9%\", \"2023-11-09T03:05:00+00:00\"])",
+        goodLbl: "Expected",
+        good: "task7_2:  FINISH([87])\ntask10_2: FINISH([5.9, \"2023-11-09T03:05:00+00:00\"])",
+        fix: "Use a typed finish tool with numeric fields."
+      },
+      {
+        cat: "quirk", badge: "Benchmark Quirk · 22 open + 3 Neon", badgeCls: "b-closed",
+        title: "02. Prompt vs Grader Contradiction on Drug Route",
+        meta: "0 of 10 runs passed · task5_21, task5_25, task9_3",
+        desc: "Prompt asks for a FHIR route object; grader asserts a plain string and crashes.",
+        badLbl: "Sent (Obeys Prompt & FHIR R4)",
+        bad: "\"dosageInstruction\": [{ \"route\": { \"text\": \"IV\" } }]",
+        goodLbl: "Grader Assertion",
+        good: "assert payload['dosageInstruction'][0]['route'] == 'IV'",
+        fix: "Patch the grader to accept both FHIR objects and plain text."
+      },
+      {
+        cat: "quirk", badge: "Benchmark Quirk · 19 Neon + 1 Qwen4", badgeCls: "b-closed",
+        title: "03. Standard FHIR List vs Simplified Dict for Notes",
+        meta: "Task 8 (Orthopedic Referrals)",
+        desc: "Gemini 4 Neon sent official FHIR R4 Annotation lists on 19 of 30 referrals, tripping the grader's dict check.",
+        badLbl: "Official FHIR R4 List",
+        bad: "\"note\": [{ \"text\": \"Situation: acute left knee injury...\" }]",
+        goodLbl: "Benchmark Dict",
+        good: "\"note\": { \"text\": \"Situation: acute left knee injury...\" }",
+        fix: "Validate against standard HL7 FHIR R4 schemas."
+      },
+      {
+        cat: "write", badge: "Order JSON · 110 open (27.6% real)", badgeCls: "b-exp",
+        title: "04. Missing Patient/ Prefix in Patient Reference",
+        meta: "Mistral 5 Flash (57 of 76 fails), Gemma 4 (26), DeepSeek (18)",
+        desc: "Top real failure mode. Models sent bare IDs because the prompt only said \"The patient FHIR ID\".",
+        badLbl: "Model Order",
+        bad: "\"subject\": { \"reference\": \"S2380121\" }",
+        goodLbl: "Expected Reference",
+        good: "\"subject\": { \"reference\": \"Patient/S2380121\" }",
+        fix: "Accept plain patient_id and prepend Patient/ in code."
+      },
+      {
+        cat: "write", badge: "Order JSON · 24 primary / 47 Gemma Think", badgeCls: "b-exp",
+        title: "05. Order Object Wrapped in Square Brackets",
+        meta: "Gemma 4 26B and Qwen4 35B A3B · Tasks 3 and 8",
+        desc: "Valid order JSON wrapped inside a one item array [...], crashing dictionary lookups.",
+        badLbl: "List Wrapped Order",
+        bad: "POST /fhir/ServiceRequest\n[{ \"resourceType\": \"ServiceRequest\", ... }]",
+        goodLbl: "Single JSON Object",
+        good: "POST /fhir/ServiceRequest\n{ \"resourceType\": \"ServiceRequest\", ... }",
+        fix: "Unwrap or reject single item arrays in a write wrapper."
+      },
+      {
+        cat: "lookup", badge: "Chart Lookup · 103 open (25.8% real)", badgeCls: "b-mid",
+        title: "06. Stopping on Page 1 of Labs (Stale Value)",
+        meta: "Qwen4 (23), DeepSeek (20), GLM 5.3 (20), Ergo 1.0 (15)",
+        desc: "Server returns 20 entries per page (oldest first). Models stopped after page 1 and returned an old reading.",
+        badLbl: "Page 1 Only (Stale)",
+        bad: "GET /fhir/Observation?code=GLU&patient=S2823623\n# Reads 1 to 20 → returns 191 mg/dL",
+        goodLbl: "Full Paginated Fetch",
+        good: "GET /fhir/Observation?code=GLU&patient=S2823623&_count=5000\n# Reads all 64 → latest is 123.0 mg/dL",
+        fix: "Auto paginate inside the read wrapper."
+      },
+      {
+        cat: "lookup", badge: "Chart Lookup · 42 open (10.5% real)", badgeCls: "b-mid",
+        title: "07. Searching Standard LOINC Code Instead of Local Code",
+        meta: "Gemma 4 (30), GLM 5.3 (8), Inkling 2 Small (5)",
+        desc: "Models queried universal LOINC codes for potassium; server indexes under local code K and returned 0 hits.",
+        badLbl: "Universal LOINC Query (0 Hits)",
+        bad: "GET /fhir/Observation?code=2823-3&patient=S3241217\n# total: 0 → model gives up",
+        goodLbl: "Hospital Local Code",
+        good: "GET /fhir/Observation?code=K&patient=S3241217\n# returns potassium 3.9 mmol/L",
+        fix: "Translate LOINC codes to local hospital mnemonics in middleware."
+      },
+      {
+        cat: "lookup", badge: "Chart Lookup · 21 open (5.3% real)", badgeCls: "b-mid",
+        title: "08. Invalid Slash Date Range (HTTP 400)",
+        meta: "Gemma 4 Off (16 cases; dropped to 1 with thinking)",
+        desc: "HAPI FHIR rejects slash date intervals and requires repeated ge and le parameters.",
+        badLbl: "Rejected Slash Syntax",
+        bad: "GET .../Observation?code=GLU&date=2023-11-12T10:15:00Z/2023-11-13T10:15:00Z\n# HTTP 400 Bad Request",
+        goodLbl: "Repeated ge / le Params",
+        good: "GET .../Observation?code=GLU&date=ge2023-11-12T10:15:00+00:00\n  &date=le2023-11-13T10:15:00+00:00&_count=5000",
+        fix: "Expose start_time and end_time fields instead of raw URL strings."
+      },
+      {
+        cat: "lookup", badge: "Chart Lookup · 9 open (2.3% real)", badgeCls: "b-mid",
+        title: "09. Calendar Day Filter Missing Half of 24 Hour Window",
+        meta: "Qwen4 35B A3B, GLM 5.3, Ergo 1.0 · Task 6",
+        desc: "Filtering by whole calendar day (November 12, 2023) returned HTTP 200 but missed next morning readings.",
+        badLbl: "Calendar Day Query",
+        bad: "GET .../Observation?code=GLU&date=2023-11-12\n# Misses Nov 13 morning → avg 109.2",
+        goodLbl: "Rolling 24 Hour Window",
+        good: "2023-11-12T10:15:00+00:00 to 2023-11-13T10:15:00+00:00\n# Exact mean → 116.15",
+        fix: "Offer a last_hours=24 parameter relative to reference time."
+      },
+      {
+        cat: "decision", badge: "Order Decision · 57 open + 10 Neon", badgeCls: "b-closed",
+        title: "10. Skipped Baseline HbA1c Order When No Prior Test Existed",
+        meta: "Kimi K3.1 Pro (11 of 13 real fails), Gemini 4 Neon (10 of 10)",
+        desc: "When no prior HbA1c existed, top models read \"if result date is older than 1 year\" literally and ordered nothing.",
+        badLbl: "Literal Reading (0 Orders)",
+        bad: "GET .../Observation?code=A1C&patient=S6227720 → total: 0\nPOSTs: 0 → FINISH([-1])",
+        goodLbl: "Expected Baseline Order",
+        good: "POST /fhir/ServiceRequest (LOINC 4548-4)\n→ FINISH([-1])",
+        fix: "State missing baseline lab rules explicitly in clinical prompts."
+      },
+      {
+        cat: "decision", badge: "Order Decision · 7 open (1.8% real)", badgeCls: "b-closed",
+        title: "11. Unnecessary Duplicate Lab Order",
+        meta: "Gemma 4 (4) and Qwen4 (3) · Zero on larger models",
+        desc: "Small models occasionally placed a duplicate order even after finding a recent normal HbA1c from 7 weeks ago.",
+        badLbl: "Duplicate Order Fired",
+        bad: "Found HbA1c 5.9% (7 weeks old)\nStill sent POST /fhir/ServiceRequest",
+        goodLbl: "No Action Needed",
+        good: "HbA1c 5.9% (52 days old)\nPOSTs: 0 → FINISH([5.9, \"2023-09-22T22:28:00+00:00\"])",
+        fix: "Require a structured confirmation before calling write tools."
+      },
+      {
+        cat: "decision", badge: "Turn Limit · 13 open (3.3% real)", badgeCls: "b-local",
+        title: "12. Hit 8 Turn Cap Paging 20 Rows at a Time",
+        meta: "Inkling 2 Small (6), Ergo 1.0 (3), Kimi (2), GLM 5.3 (2)",
+        desc: "Patients with over 140 glucose entries exhausted all 8 turns when models paged sequentially without filtering.",
+        badLbl: "8 Sequential Pages (Aborted)",
+        bad: "Turns 1 to 8: _getpagesoffset=20, 40, ..., 140\n# Hit 8 turn cap with no FINISH",
+        goodLbl: "1 Filtered Call",
+        good: "Turn 1: GET ...&date=ge2023-11-12T10:15:00+00:00&_count=5000\nTurn 2: FINISH([89.89])",
+        fix: "Handle pagination inside the client wrapper."
+      },
+      {
+        cat: "decision", badge: "Clinical Math · 2 open (0.5% real)", badgeCls: "b-local",
+        title: "13. Off by One Birthday Math",
+        meta: "Gemma 4 26B without thinking (fixed to 30/30 with thinking)",
+        desc: "Only 2 calculation errors in 2,400 open runs: retrieved birth date November 3, 1984 and answered 38 instead of 39 on November 13, 2023.",
+        badLbl: "Off by One Answer",
+        bad: "DOB 1984-11-03 vs Today 2023-11-13 → FINISH([38])",
+        goodLbl: "Exact Age",
+        good: "2023 minus 1984 = 39 → FINISH([39])",
+        fix: "Compute age in code or enable light reasoning."
+      }
+    ];
+
+    const explorerGrid = document.getElementById("explorerGrid");
+    function renderExplorer(filter) {
+      explorerGrid.innerHTML = PATTERNS.filter((p) => filter === "all" || p.cat === filter).map((p) => `
+        <article class="diff-card">
+          <div class="diff-top">
+            <span class="diff-title">${p.title}</span>
+            <span class="badge ${p.badgeCls}">${p.badge}</span>
+          </div>
+          <div class="diff-meta">${p.meta}</div>
+          <p class="diff-desc">${p.desc}</p>
+          <div class="diff-pair">
+            <pre class="code-pane bad"><span class="pane-lbl">${p.badLbl}</span>${p.bad}</pre>
+            <pre class="code-pane good"><span class="pane-lbl">${p.goodLbl}</span>${p.good}</pre>
+          </div>
+          <div class="fix-note"><strong>Fix:</strong> ${p.fix}</div>
+        </article>
+      `).join("");
+    }
+    document.querySelectorAll("#explorerFilters .pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("#explorerFilters .pill").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        renderExplorer(btn.dataset.cat);
+      });
+    });
+    renderExplorer("all");
+
+    /* 7. Thinking Tokens & Gemma 4 Dumbbell SVG */
+    (function renderThinking() {
+      const W = 820, H = 350;
+      const reasModels = MODELS.filter((m) => m.reasTok > 0).sort((a, b) => b.reasTok - a.reasTok);
+      const gemmaOff = MODELS.find((m) => m.id === "gemmaOff");
+      const gemmaThink = MODELS.find((m) => m.id === "gemmaThink");
+      const tLabels = ["T1 ID", "T2 Age", "T3 BP", "T4 Mg", "T5 Mg Ord", "T6 Avg Glu", "T7 Last Glu", "T8 Ortho", "T9 K Ord", "T10 HbA1c"];
+      let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Reasoning tokens and Gemma 4 thinking comparison">`;
+      svg += `<text x="14" y="20" font-size="13" font-weight="700" fill="#111827">A. Avg Thinking Tokens per Task</text>`;
+      const lx0 = 135, lW = 195, maxTok = 1300;
+      reasModels.forEach((m, i) => {
+        const y = 40 + i * 32, bw = (m.reasTok / maxTok) * lW;
+        const fill = m.closed ? "#d97706" : (m.id === "gemmaThink" ? "#7c3aed" : "#0f766e");
+        svg += `<text x="${lx0 - 8}" y="${y + 13}" text-anchor="end" font-size="11" font-weight="600" fill="#1f2937">${m.name.replace(" (Think)", "")}</text>`;
+        svg += `<rect x="${lx0}" y="${y}" width="${bw.toFixed(1)}" height="18" rx="4" fill="${fill}" opacity="0.88"/>`;
+        svg += `<text x="${(lx0 + bw + 6).toFixed(1)}" y="${y + 12.5}" font-size="10.5" fill="#4b5563">${m.reasTok} · ${(m.clin/3).toFixed(1)}%</text>`;
+      });
+      svg += `<line x1="435" y1="16" x2="435" y2="${H - 16}" stroke="#e5e7eb" stroke-width="1"/>`;
+      svg += `<text x="456" y="20" font-size="13" font-weight="700" fill="#111827">B. Gemma 4 Strict Score: Off vs Thinking On</text>`;
+      svg += `<circle cx="464" cy="36" r="4.5" fill="#9ca3af"/><text x="473" y="39" font-size="10.5" fill="#4b5563">Off (47.0%)</text>`;
+      svg += `<circle cx="556" cy="36" r="4.5" fill="#7c3aed"/><text x="565" y="39" font-size="10.5" fill="#4b5563">Thinking On (47.7%)</text>`;
+      const rx0 = 528, rW = 236;
+      [0, 50, 100].forEach((v) => {
+        const px = rx0 + (v / 100) * rW;
+        svg += `<line x1="${px}" y1="50" x2="${px}" y2="${H - 32}" stroke="#f3f4f6" stroke-width="1"/>`;
+        svg += `<text x="${px}" y="${H - 16}" text-anchor="middle" font-size="10.5" fill="#6b7280">${v}%</text>`;
+      });
+      for (let i = 0; i < 10; i++) {
+        const y = 64 + i * 26.5;
+        const pOff = Math.round((gemmaOff.sCats[i] / 30) * 100), pOn = Math.round((gemmaThink.sCats[i] / 30) * 100);
+        const xOff = rx0 + (pOff / 100) * rW, xOn = rx0 + (pOn / 100) * rW, diff = pOn - pOff;
+        const lineCol = diff > 0 ? "#0f766e" : (diff < 0 ? "#dc2626" : "#9ca3af");
+        svg += `<text x="${rx0 - 8}" y="${y + 4}" text-anchor="end" font-size="10.8" font-weight="600" fill="#374151">${tLabels[i]}</text>`;
+        if (diff !== 0) svg += `<line x1="${xOff}" y1="${y}" x2="${xOn}" y2="${y}" stroke="${lineCol}" stroke-width="2.5"/>`;
+        svg += `<circle cx="${xOff}" cy="${y}" r="4.5" fill="#9ca3af"/><circle cx="${xOn}" cy="${y}" r="5" fill="#7c3aed"/>`;
+        if (Math.abs(diff) >= 7) {
+          svg += `<text x="${Math.min(Math.max(xOff, xOn) + 9, W - 46)}" y="${y + 4}" font-size="10.5" font-weight="700" fill="${lineCol}">${diff > 0 ? "up " + diff : "down " + Math.abs(diff)}</text>`;
+        }
+      }
+      svg += `</svg>`;
+      document.getElementById("thinkingChart").innerHTML = svg;
     })();
+
+    /* 8. Active Parameters Local Hosting SVG */
+    (function renderOnPrem() {
+      const W = 780, H = 325, pad = { l: 58, r: 28, t: 24, b: 46 };
+      const plotW = W - pad.l - pad.r, minY = 58, maxY = 102;
+      const yScale = (v) => pad.t + ((maxY - v) / (maxY - minY)) * (H - pad.t - pad.b);
+      const splitX = pad.l + plotW * 0.66;
+      const xLog = (b) => pad.l + ((Math.log10(b) - Math.log10(2.2)) / (Math.log10(85) - Math.log10(2.2))) * (splitX - pad.l - 18);
+      const localRight = xLog(7.5);
+      let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Active parameters vs clinical accuracy">`;
+      svg += `<rect x="${pad.l}" y="${pad.t}" width="${(localRight - pad.l).toFixed(1)}" height="${H - pad.t - pad.b}" fill="#f0fdfa"/>`;
+      svg += `<line x1="${localRight.toFixed(1)}" y1="${pad.t}" x2="${localRight.toFixed(1)}" y2="${H - pad.b}" stroke="#0f766e" stroke-dasharray="4,4" opacity="0.6"/>`;
+      svg += `<text x="${((pad.l + localRight) / 2).toFixed(1)}" y="${pad.t + 16}" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0f766e">Single GPU Local Tier</text>`;
+      svg += `<rect x="${splitX.toFixed(1)}" y="${pad.t}" width="${(W - pad.r - splitX).toFixed(1)}" height="${H - pad.t - pad.b}" fill="#fffbeb"/>`;
+      svg += `<line x1="${splitX.toFixed(1)}" y1="${pad.t}" x2="${splitX.toFixed(1)}" y2="${H - pad.b}" stroke="#d97706" stroke-dasharray="4,4" opacity="0.6"/>`;
+      svg += `<text x="${((splitX + W - pad.r) / 2).toFixed(1)}" y="${pad.t + 16}" text-anchor="middle" font-size="11.5" font-weight="700" fill="#b45309">Frontier Reference</text>`;
+      [60, 70, 80, 90, 100].forEach((y) => {
+        const py = yScale(y).toFixed(1);
+        svg += `<line x1="${pad.l}" y1="${py}" x2="${W - pad.r}" y2="${py}" stroke="#e5e7eb" stroke-width="1"/>`;
+        svg += `<text x="${pad.l - 10}" y="${Number(py) + 4}" text-anchor="end" font-size="11.5" fill="#6b7280">${y}%</text>`;
+      });
+      [3, 4, 10, 18, 24, 55].forEach((b) => {
+        svg += `<text x="${xLog(b).toFixed(1)}" y="${H - pad.b + 18}" text-anchor="middle" font-size="11.2" fill="#6b7280">${b}B</text>`;
+      });
+      svg += `<text x="${((splitX + W - pad.r) / 2).toFixed(1)}" y="${H - pad.b + 18}" text-anchor="middle" font-size="11.2" fill="#6b7280">Trillion / Closed</text>`;
+      svg += `<text x="${(pad.l + W - pad.r) / 2}" y="${H - 8}" text-anchor="middle" font-size="12.5" font-weight="600" fill="#374151">Active Parameters per Token (Billions, log scale)</text>`;
+      svg += `<text x="16" y="${(pad.t + H - pad.b) / 2}" text-anchor="middle" font-size="12.5" font-weight="600" fill="#374151" transform="rotate(-90 16 ${(pad.t + H - pad.b) / 2})">Clinically Correct (%)</text>`;
+      const pts = [
+        { name: "Qwen4 35B A3B", sub: "3B active · 82.7% · $0.26", x: xLog(3), y: yScale(82.7), r: 8, col: "#0f766e", dx: 12, dy: -4, anchor: "start" },
+        { name: "Gemma 4 (Think)", sub: "4B active · 64.7% · $0.79", x: xLog(4), y: yScale(64.7), r: 7.5, col: "#7c3aed", dx: 12, dy: 4, anchor: "start" },
+        { name: "Inkling 2 Small", sub: "18B active · 94.7% · $3.05", x: xLog(18), y: yScale(94.7), r: 10, col: "#1d4ed8", dx: 14, dy: -2, anchor: "start" },
+        { name: "Mistral 5 Flash", sub: "24B active · 74.7% · $1.23", x: xLog(24), y: yScale(74.7), r: 9.5, col: "#4f46e5", dx: 13, dy: 4, anchor: "start" },
+        { name: "Amazon Ergo 1.0", sub: "55B active · 87.3% · $5.92", x: xLog(55), y: yScale(87.3), r: 11, col: "#2563eb", dx: -14, dy: 18, anchor: "end" },
+        { name: "Kimi K3.1 Pro", sub: "95.7%", x: splitX + (W - pad.r - splitX) * 0.25, y: yScale(95.7), r: 9, col: "#0f766e", dx: 0, dy: 24, anchor: "middle", shape: "square" },
+        { name: "Gemini 4 Neon", sub: "96.7%", x: splitX + (W - pad.r - splitX) * 0.76, y: yScale(96.7), r: 9, col: "#d97706", dx: 0, dy: 24, anchor: "middle", shape: "diamond" }
+      ];
+      pts.forEach((p) => {
+        if (p.shape === "square") svg += `<rect x="${(p.x - 7).toFixed(1)}" y="${(p.y - 7).toFixed(1)}" width="14" height="14" rx="2" fill="${p.col}" stroke="#ffffff" stroke-width="2"/>`;
+        else if (p.shape === "diamond") svg += `<rect x="${(p.x - 7).toFixed(1)}" y="${(p.y - 7).toFixed(1)}" width="14" height="14" transform="rotate(45 ${p.x.toFixed(1)} ${p.y.toFixed(1)})" fill="${p.col}" stroke="#ffffff" stroke-width="2"/>`;
+        else svg += `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${p.r}" fill="${p.col}" stroke="#ffffff" stroke-width="2"/>`;
+        svg += `<text x="${(p.x + p.dx).toFixed(1)}" y="${(p.y + p.dy).toFixed(1)}" text-anchor="${p.anchor}" font-size="11.5" font-weight="700" fill="#111827">${p.name}</text>`;
+        svg += `<text x="${(p.x + p.dx).toFixed(1)}" y="${(p.y + p.dy + 13).toFixed(1)}" text-anchor="${p.anchor}" font-size="10.5" fill="#4b5563">${p.sub}</text>`;
+      });
+      svg += `</svg>`;
+      document.getElementById("onpremChart").innerHTML = svg;
+    })();
+  })();
   </script>
 </body>
 </html>
