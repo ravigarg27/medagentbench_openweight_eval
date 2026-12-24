@@ -62,8 +62,18 @@ def estimate_cost_usd(
     pricing = model_config.get("pricing")
     if isinstance(pricing, Mapping):
         in_rate = float(pricing.get("input_per_1m", 0.0) or 0.0)
+        cached_rate = pricing.get("cached_input_per_1m")
         out_rate = float(pricing.get("output_per_1m", 0.0) or 0.0)
         if in_rate or out_rate:
+            cached_tok = int(result.get("cached_input_tokens", 0) or 0)
+            if cached_rate is not None and cached_tok > 0:
+                billable_cached = min(cached_tok, in_tokens)
+                uncached_in = max(0, in_tokens - billable_cached)
+                return (
+                    (uncached_in / 1_000_000.0) * in_rate
+                    + (billable_cached / 1_000_000.0) * float(cached_rate)
+                    + (out_tokens / 1_000_000.0) * out_rate
+                )
             return (in_tokens / 1_000_000.0) * in_rate + (out_tokens / 1_000_000.0) * out_rate
     return 0.0
 
@@ -250,6 +260,8 @@ class OpenAICompatChatClient:
         usage = getattr(response, "usage", None)
         in_tok = int(get_field(usage, "prompt_tokens", 0))
         out_tok = int(get_field(usage, "completion_tokens", 0))
+        prompt_details = get_field(usage, "prompt_tokens_details", None)
+        cached_in_tok = int(get_field(prompt_details, "cached_tokens", 0))
         details = get_field(usage, "completion_tokens_details", None)
         reas_tok = int(get_field(details, "reasoning_tokens", 0))
         usage_cost = get_field(usage, "cost", None)
@@ -265,6 +277,7 @@ class OpenAICompatChatClient:
             "content": msg.content,
             "reasoning_content": extract_reasoning_text(msg),
             "input_tokens": in_tok,
+            "cached_input_tokens": cached_in_tok,
             "output_tokens": out_tok,
             "reasoning_tokens": reas_tok,
             "latency_ms": latency_ms,

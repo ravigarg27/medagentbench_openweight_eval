@@ -18,13 +18,17 @@ models:
     lab: Moonshot AI
     tier: open_frontier
     enabled: true
-    status: pending_slug_verification
+    status: pinned
     provider: vercel_ai_gateway
     billing_bucket: vercel_token_pass_plus
     api_key_env: VERCEL_AI_GATEWAY_API_KEY
     base_url_env: VERCEL_AI_GATEWAY_BASE_URL
     provider_route: vercel/moonshotai/kimi-k3.1-pro
     checkpoint_id: moonshotai/kimi-k3.1-pro
+    pricing:
+      input_per_1m: 2.00
+      cached_input_per_1m: 0.20
+      output_per_1m: 10.00
     params_total: "~3T"
     params_active: tbd
     precision: api_fp8_or_bf16
@@ -41,13 +45,17 @@ models:
     lab: DeepSeek
     tier: open_frontier
     enabled: true
-    status: pending_slug_verification
+    status: pinned
     provider: vercel_ai_gateway
     billing_bucket: vercel_token_pass_plus
     api_key_env: VERCEL_AI_GATEWAY_API_KEY
     base_url_env: VERCEL_AI_GATEWAY_BASE_URL
     provider_route: vercel/deepseek/deepseek-v4.1-flash-1214
     checkpoint_id: deepseek/deepseek-v4.1-flash-1214
+    pricing:
+      input_per_1m: 0.25
+      cached_input_per_1m: 0.005
+      output_per_1m: 1.00
     params_total: tbd
     params_active: tbd
     precision: api_fp8_or_bf16
@@ -112,13 +120,17 @@ models:
     lab: Mistral AI
     tier: dec_2026_challenger
     enabled: true
-    status: pending_slug_verification
+    status: pinned
     provider: vercel_ai_gateway
     billing_bucket: vercel_payg
     api_key_env: VERCEL_AI_GATEWAY_API_KEY
     base_url_env: VERCEL_AI_GATEWAY_BASE_URL
     provider_route: vercel/mistral/mistral-5-flash
     checkpoint_id: mistral/mistral-5-flash
+    pricing:
+      input_per_1m: 0.21
+      cached_input_per_1m: 0.025
+      output_per_1m: 0.60
     params_total: "422B"
     params_active: "24B"
     precision: api_fp8_or_bf16
@@ -135,13 +147,17 @@ models:
     lab: Thinking Machines Lab
     tier: dec_2026_challenger
     enabled: true
-    status: pending_slug_verification
+    status: pinned
     provider: vercel_ai_gateway
     billing_bucket: vercel_payg
     api_key_env: VERCEL_AI_GATEWAY_API_KEY
     base_url_env: VERCEL_AI_GATEWAY_BASE_URL
     provider_route: vercel/thinkingmachines/inkling-2-small
-    checkpoint_id: thinkingmachines/inkling-2-small # Verify exact Vercel slug in dashboard
+    checkpoint_id: thinkingmachines/inkling-2-small
+    pricing:
+      input_per_1m: 0.30
+      cached_input_per_1m: 0.03
+      output_per_1m: 1.00
     params_total: "594B"
     params_active: "17B-18B"
     precision: api_fp8_or_bf16
@@ -158,13 +174,17 @@ models:
     lab: Google DeepMind
     tier: generalist_on_prem_control
     enabled: true
-    status: pending_slug_verification
+    status: pinned
     provider: vercel_ai_gateway
     billing_bucket: vercel_payg
     api_key_env: VERCEL_AI_GATEWAY_API_KEY
     base_url_env: VERCEL_AI_GATEWAY_BASE_URL
     provider_route: vercel/google/gemma-4-26b-a4b-it
     checkpoint_id: google/gemma-4-26b-a4b-it
+    pricing:
+      input_per_1m: 0.15
+      cached_input_per_1m: 0.015
+      output_per_1m: 0.60
     params_total: "26B"
     params_active: "4B"
     precision: api_fp8_or_bf16
@@ -181,13 +201,17 @@ models:
     lab: Alibaba (Qwen)
     tier: generalist_on_prem
     enabled: true
-    status: pending_slug_verification
+    status: pinned
     provider: vercel_ai_gateway
     billing_bucket: vercel_payg
     api_key_env: VERCEL_AI_GATEWAY_API_KEY
     base_url_env: VERCEL_AI_GATEWAY_BASE_URL
     provider_route: vercel/alibaba/qwen4-35b-a3b
-    checkpoint_id: alibaba/qwen4-35b-a3b # Verify exact Vercel slug in dashboard
+    checkpoint_id: alibaba/qwen4-35b-a3b
+    pricing:
+      input_per_1m: 0.06
+      cached_input_per_1m: 0.003
+      output_per_1m: 0.36
     params_total: "35B"
     params_active: "3B"
     precision: api_fp8_or_bf16
