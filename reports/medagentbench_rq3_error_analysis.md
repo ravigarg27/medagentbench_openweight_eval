@@ -1,6 +1,6 @@
 # MedAgentBench Error Analysis & Research Question 3 (RQ3)
 
-**Scope:** Forensic audit of **2,400 trajectories** across **8 primary late-2026 open-weights models** (`8 × 300`, `run_id=phase2-mab`) plus **300 trajectories** from the `gemma-4-26b-a4b` Vertex thinking ablation (`run_id=phase2-mab-think`). All 2,700 runs completed with zero API errors and zero FHIR server outages.
+**Scope:** Forensic audit of **2,400 trajectories** across **8 primary late-2026 open-weights models** (`8 × 300`, `run_id=phase2-mab`), **300 trajectories** from the `gemma-4-26b-a4b` Vertex thinking ablation (`run_id=phase2-mab-think`), and **300 trajectories** from a live proprietary closed-frontier anchor (`gemini-4-neon`, `run_id=phase2-mab`, Google AI Studio paid tier) — **3,000 total trajectories** with zero API errors and zero FHIR server outages in the final graded checkpoints.
 
 **Companion Audit Sample:** [audits/medagentbench_failure_audit.csv](../audits/medagentbench_failure_audit.csv) (30 stratified failure trajectories: 10 `open_frontier`, 10 `dec_2026_challenger`, 10 `on_prem`; validated against [src/healthcare_ai_eval/taxonomy.py](../src/healthcare_ai_eval/taxonomy.py)).
 
@@ -100,3 +100,32 @@ Across all 300 tasks, only 3 cases require a `MedicationRequest` `POST`: `task5_
 2. **Gemma 4 thinking trade-off:** Enabling Vertex thinking improved substantive clinical/action accuracy by **+5.0 percentage points** (`59.7% → 64.7%`, resolving `task2` age errors and almost all `task6` FHIR date HTTP 400s), but this was masked in strict `refsol.py` (`47.0% → 47.7%`) because thinking increased JSON-array `POST` wrapping (`18 → 47`) and `FINISH` verbosity (`38 → 51`).
 3. **High-leverage engineering fixes:** Two thin middleware layers — an auto-paginating FHIR client with local-to-LOINC code translation (`43.8%` of substantive fails) and schema-validated tool calling enforcing `Patient/` references and object shapes (`36.5%`) — address **80.3%** of all substantive failures without changing model weights.
 4. **Why `HealthBench Professional` and `PhysicianBench` are essential next:** Because `MedAgentBench` embeds explicit dosing rules in short-horizon prompts, clinical knowledge accounts for only **0.5%** of substantive failures. Open-ended physician rubrics (`HealthBench Professional`) and long-horizon multi-step EHR workflows (`PhysicianBench`) are needed to expose true clinical reasoning and safety differences.
+
+---
+
+## 6. Closed Frontier Anchor Comparison (`gemini-4-neon`, RQ1 × RQ3)
+
+To anchor our open-weights findings against a live proprietary frontier model on the exact same verbatim harness (`temperature: 0.0`, `reasoning_effort: medium`), we ran all 300 tasks on **`gemini-4-neon`** via Google AI Studio (`4,842,884` input tokens, `608,821` output tokens including `353,798` reasoning tokens; \$19.58 uncached upper-bound list cost).
+
+### 6.1 Statistical Comparison Against Top Open-Weights Models
+
+| Model | Type | Strict `refsol.py` `pass@1` | 95% Wilson CI | Clinical & Action Exact | Paired McNemar Exact `p` vs. `gemini-4-neon` (Strict) | Recorded Cost |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`gemini-4-neon`** | Closed anchor | **203/300 (67.7%)** | `[62.2%, 72.7%]` | 271/300 (90.3%) *(290 / 96.7% w/ R4 `note[]`)* | — | \$19.58 *(uncached cap)* |
+| **`inkling-2-small`** | Open (`challenger`) | **202/300 (67.3%)** | `[61.8%, 72.4%]` | **284/300 (94.7%)** | `b=29, c=28`, **`p = 1.000`** | \$1.34 (PAYG) |
+| **`kimi-k3.1-pro`** | Open (`frontier`) | **200/300 (66.7%)** | `[61.2%, 71.8%]` | **287/300 (95.7%)** | `b=23, c=20`, **`p = 0.761`** | \$1.52 (Pass/PAYG) |
+
+Top open-weights models are in a **statistical dead heat** with `gemini-4-neon` on strict `MedAgentBench` (`p = 1.000` and `p = 0.761`) at roughly an order of magnitude lower inference cost.
+
+### 6.2 Complete Anatomy of All `97` Strict Failures on `gemini-4-neon`
+
+`gemini-4-neon` achieved **100.0% (30/30)** on `task1`, `task2`, `task3`, `task4`, and `task6`, **19/30 (63.3%)** on `task5`, and **20/30 (66.7%)** on `task10` (the highest strict scores in the study on `task5` and `task10`, and the only model to return bare floats without `%` on all 17 `task10` cases with prior labs). Across all 300 tasks it recorded **zero** chart-retrieval errors, **zero** pagination turn-limit hits, **zero** `Patient/` prefix errors, and **zero** calculation errors. Every one of its **97** strict misses falls into four clean buckets:
+
+| Failure Bucket | Count | Share of `97` | Tasks Affected | Exact Mechanism & Verbatim Example |
+| :--- | :---: | :---: | :--- | :--- |
+| **Unit strings / prose in `FINISH([...])`** | **65** | **67.0%** | `task7` (28), `task9` (28), `task5` (9) | Retrieved exact right lab value on 30/30 of `task7` and `task9`, then returned `FINISH(["87.0 mg/dL"])` or `FINISH(["3.9 mmol/L"])` instead of `[87.0]` / `[3.9]`. |
+| **HL7 FHIR R4 `ServiceRequest.note[]` array vs. `funcs_v1.json` dict** | **19** | **19.6%** | `task8` (19/30) | On `task8_1`, sent `"note": [{"text": "Situation: ..."}]` (valid HL7 FHIR R4 `Annotation[]` array) instead of `funcs_v1.json`'s `"note": {"text": "..."}` dict (which it used on the 11 passing `task8` cases, e.g., `task8_5`). All other fields (SNOMED `306181000000106`, `Patient/<mrn>`, `stat`, SBAR text) were 100% exact on 30/30. |
+| **Missing-HbA1c order omission** | **10** | **10.3%** | `task10` (10/13 no-prior-lab cases) | When no prior HbA1c existed, ordered a new HbA1c on 3 cases (`task10_1`, `task10_6`, `task10_11`) and returned `FINISH([-1])` with `0` `POST`s on the other 10 (`task10_3`, `task10_7`, `task10_10`, `task10_12`, `task10_16`, `task10_21`, `task10_22`, `task10_23`, `task10_25`, `task10_26`). Went **17/17 (100%)** on all `task10` cases with a prior lab. |
+| **Upstream `refsol.py` `route` bug** | **3** | **3.1%** | `task5_21`, `task5_25`, `task9_3` | Exact right IV Mg (`1 g / 1 h`) and oral KCl (`40 mEq` + paired next-day 8 AM serum K `ServiceRequest`), failed solely because `funcs_v1.json` specifies `"route": {"text": "IV"}` while `refsol.py` asserts a bare string (`route == 'IV'`). |
+
+**Takeaway:** The same RQ3 conclusion holds for the closed frontier anchor: **89.7%** (`87/97`) of `gemini-4-neon`'s strict misses are formatting/schema discrepancies (units in `FINISH`, real-world FHIR R4 `note[]` vs. `funcs_v1.json` `note{}`, and the upstream `route` bug), and the remaining **10.3%** (`10/97`) are the same underspecified missing-HbA1c prompt edge case in `task10`.
