@@ -20,6 +20,22 @@ def _validate_path_segment(label: str, value: str) -> None:
         raise ValueError(f"Invalid {label} for checkpoint filename: {value!r}")
 
 
+FATAL_CLIENT_ERROR_PREFIXES: tuple[str, ...] = (
+    "BadRequestError:",
+    "AuthenticationError:",
+    "PermissionDeniedError:",
+    "NotFoundError:",
+    "UnprocessableEntityError:",
+)
+
+
+def _is_fatal_client_error(error: str | None) -> bool:
+    """Return True for non-retryable 4xx client/config errors (e.g. rejected decoding params)."""
+    if not error:
+        return False
+    return error.startswith(FATAL_CLIENT_ERROR_PREFIXES)
+
+
 class BaseBenchmarkRunner(ABC):
     """Base contract separating trajectory generation from downstream grading."""
 
@@ -64,6 +80,7 @@ class BaseBenchmarkRunner(ABC):
         replicates: int = 1,
         zdr_verified: bool = False,
         resume: bool = True,
+        max_consecutive_fatal_errors: int = 5,
     ) -> list[TrajectoryRecord]:
         """Run all (task_id, replicate) pairs with JSONL checkpointing and resume support.
 
@@ -73,11 +90,18 @@ class BaseBenchmarkRunner(ABC):
           completed; previously errored tasks are retried, and superseded duplicate
           entries are compacted atomically at the end of the run.
         - Exceptions raised by `reset_environment` or `run_task` are captured into an
-          errored `TrajectoryRecord` so batch runs continue rather than aborting.
+          errored `TrajectoryRecord` so batch runs continue rather than aborting,
+          unless `max_consecutive_fatal_errors` (> 0) consecutive tasks fail with a
+          non-retryable 4xx client/configuration error (fail-fast guard).
         - Returns records strictly for the requested `(task_ids, replicates)` slice.
         """
         if replicates < 1:
             raise ValueError(f"replicates must be >= 1, got {replicates}")
+        if max_consecutive_fatal_errors < 0:
+            raise ValueError(
+                "max_consecutive_fatal_errors must be >= 0, "
+                f"got {max_consecutive_fatal_errors}"
+            )
 
         self.preflight_check(model_id=model_id, zdr_verified=zdr_verified)
         path = self.checkpoint_path(run_id, model_id)
@@ -99,6 +123,8 @@ class BaseBenchmarkRunner(ABC):
             if path.exists():
                 path.unlink()
             completed_keys = set()
+
+        consecutive_fatal_errors = 0
 
         for replicate in range(replicates):
             for task_id in task_ids:
@@ -140,6 +166,24 @@ class BaseBenchmarkRunner(ABC):
                 latest_by_key[key] = record
                 if record.error is None:
                     completed_keys.add(key)
+                    consecutive_fatal_errors = 0
+                elif _is_fatal_client_error(record.error):
+                    consecutive_fatal_errors += 1
+                    if (
+                        max_consecutive_fatal_errors > 0
+                        and consecutive_fatal_errors >= max_consecutive_fatal_errors
+                    ):
+                        if needs_compaction and latest_by_key:
+                            write_jsonl(path, list(latest_by_key.values()))
+                        raise RuntimeError(
+                            f"Aborting {self.benchmark_name} run {run_id!r} for "
+                            f"{model_id!r}: {consecutive_fatal_errors} consecutive "
+                            "tasks failed with a fatal client/configuration error "
+                            f"(last error: {record.error}). Check decoding/model "
+                            "settings in configs/models.yaml before retrying."
+                        )
+                else:
+                    consecutive_fatal_errors = 0
 
         if needs_compaction and latest_by_key:
             write_jsonl(path, list(latest_by_key.values()))

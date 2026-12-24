@@ -1396,6 +1396,78 @@ class TestMedAgentBenchRunnerAndGrader(unittest.TestCase):
             )
         self.assertEqual(rc, 0)
 
+    def test_run_matrix_fail_fast_on_consecutive_fatal_client_errors(self) -> None:
+        from healthcare_ai_eval.runners.base import BaseBenchmarkRunner
+
+        class _FakeBadRequestRunner(BaseBenchmarkRunner):
+            benchmark_name = "medagentbench"
+
+            def __init__(self, runs_dir: Path, errors_by_task: dict[str, str | None]) -> None:
+                super().__init__(runs_dir=runs_dir)
+                self.errors_by_task = errors_by_task
+                self.executed: list[str] = []
+
+            def preflight_check(self, *, model_id: str, zdr_verified: bool = False) -> None:
+                return None
+
+            def reset_environment(self, task_id: str) -> None:
+                return None
+
+            def run_task(
+                self,
+                *,
+                run_id: str,
+                task_id: str,
+                model_id: str,
+                replicate: int = 0,
+            ) -> TrajectoryRecord:
+                self.executed.append(task_id)
+                return TrajectoryRecord(
+                    run_id=run_id,
+                    benchmark=self.benchmark_name,
+                    task_id=task_id,
+                    model_id=model_id,
+                    replicate=replicate,
+                    error=self.errors_by_task.get(task_id),
+                )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            task_ids = [f"t{i}" for i in range(10)]
+
+            # 5 consecutive BadRequestError aborts at task 5 instead of looping all 10
+            all_bad = {tid: "BadRequestError: Error code: 400 - bad temp" for tid in task_ids}
+            runner = _FakeBadRequestRunner(tmp / "r1", all_bad)
+            with self.assertRaises(RuntimeError) as ctx:
+                runner.run_matrix(run_id="ff-1", task_ids=task_ids, model_id="m1")
+            self.assertIn("5 consecutive tasks", str(ctx.exception))
+            self.assertEqual(len(runner.executed), 5)
+
+            # A success between 4 bad requests resets the counter -> completes all 10
+            interspersed = dict(all_bad)
+            interspersed["t4"] = None
+            interspersed["t9"] = None
+            runner_ok = _FakeBadRequestRunner(tmp / "r2", interspersed)
+            out_ok = runner_ok.run_matrix(run_id="ff-2", task_ids=task_ids, model_id="m1")
+            self.assertEqual(len(out_ok), 10)
+            self.assertEqual(len(runner_ok.executed), 10)
+
+            # Non-fatal errors (e.g. RuntimeError / 503) do NOT trigger fail-fast
+            non_fatal = {tid: "RuntimeError: transient 503" for tid in task_ids}
+            runner_nf = _FakeBadRequestRunner(tmp / "r3", non_fatal)
+            out_nf = runner_nf.run_matrix(run_id="ff-3", task_ids=task_ids, model_id="m1")
+            self.assertEqual(len(out_nf), 10)
+
+            # Disabling guard with max_consecutive_fatal_errors=0 runs all 10
+            runner_off = _FakeBadRequestRunner(tmp / "r4", all_bad)
+            out_off = runner_off.run_matrix(
+                run_id="ff-4",
+                task_ids=task_ids,
+                model_id="m1",
+                max_consecutive_fatal_errors=0,
+            )
+            self.assertEqual(len(out_off), 10)
+
 
 if __name__ == "__main__":
     unittest.main()

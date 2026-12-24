@@ -135,12 +135,12 @@ models:
     params_active: "24B"
     precision: api_fp8_or_bf16
     decoding:
-      temperature: 0.0
-      reasoning_effort: null
+      temperature: null # Provider rejects temperature=0 ("controlled by reasoning_effort")
+      reasoning_effort: medium
       max_output_tokens: 16384
     zdr_mode: per_request_zdr
     zdr_verified: false # Flip to true only after verifying zeroDataRetention=true in Phase 1
-    notes: "European open-weights challenger; ~$0.21/$0.60 per 1M tokens."
+    notes: "European open-weights challenger; ~$0.21/$0.60 per 1M tokens. Omitted temperature (controlled by reasoning_effort)."
 
   - id: inkling-2-small
     display_name: Inkling 2 Small
