@@ -1,0 +1,989 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Open-Weights vs. Closed Frontier LLMs on Real EHR Workflows: A 3,000-Trajectory MedAgentBench Forensic Study</title>
+  <meta name="description" content="An independent, reproducible 3,000-trajectory evaluation of 8 late-2026 open-weights LLMs and Gemini 4 Neon on Stanford's MedAgentBench FHIR R4 EHR benchmark.">
+  <meta property="og:title" content="Open-Weights vs. Closed Frontier LLMs on Real EHR Workflows (MedAgentBench Forensic Study)">
+  <meta property="og:description" content="Top open-weights models match Gemini 4 Neon in a statistical dead heat (p = 1.000) at ~13x lower cost—and 83.5% of real failures are API mechanics, not medical knowledge.">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://ravigarg27.github.io/healthcare_ai_eval/">
+  <meta property="og:image" content="https://ravigarg27.github.io/healthcare_ai_eval/reports/figures/01_strict_vs_clinical_accuracy.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <style>
+    :root {
+      --bg: #ffffff;
+      --bg-soft: #f8fafc;
+      --bg-muted: #f1f5f9;
+      --border: #e2e8f0;
+      --border-strong: #cbd5e1;
+      --text: #0f172a;
+      --text-body: #1e293b;
+      --muted: #475569;
+      --subtle: #64748b;
+      --accent: #2563eb;
+      --accent-soft: #eff6ff;
+      --emerald: #047857;
+      --emerald-soft: #ecfdf5;
+      --amber: #b45309;
+      --amber-soft: #fffbeb;
+      --rose: #b91c1c;
+      --rose-soft: #fef2f2;
+      --radius: 12px;
+      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+      --shadow-md: 0 6px 24px rgba(15, 23, 42, 0.07);
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text-body);
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      font-size: 16.5px;
+      line-height: 1.72;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Top Nav */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar-inner {
+      max-width: 1240px;
+      margin: 0 auto;
+      padding: 12px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand {
+      font-weight: 700;
+      font-size: 15px;
+      color: var(--text);
+      text-decoration: none;
+      letter-spacing: -0.01em;
+    }
+    .brand span { color: var(--accent); }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      flex-wrap: wrap;
+      font-size: 14px;
+    }
+    .nav-links a {
+      color: var(--muted);
+      text-decoration: none;
+      font-weight: 500;
+    }
+    .nav-links a:hover { color: var(--accent); }
+    .nav-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 8px;
+      background: var(--text);
+      color: #ffffff !important;
+      font-weight: 600 !important;
+      font-size: 13.5px;
+    }
+    .nav-btn:hover { background: #1e293b; }
+
+    /* Hero Header */
+    .hero {
+      background: linear-gradient(180deg, #f8fafc 0%, #ffffff 100%);
+      border-bottom: 1px solid var(--border);
+      padding: 56px 24px 44px;
+    }
+    .hero-inner {
+      max-width: 960px;
+      margin: 0 auto;
+    }
+    .kicker {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--accent);
+      background: var(--accent-soft);
+      padding: 5px 12px;
+      border-radius: 999px;
+      margin-bottom: 18px;
+    }
+    h1 {
+      margin: 0 0 18px;
+      font-size: clamp(2rem, 4.2vw, 3.05rem);
+      line-height: 1.14;
+      letter-spacing: -0.03em;
+      color: var(--text);
+      font-weight: 800;
+    }
+    .lead {
+      margin: 0 0 24px;
+      font-size: 19px;
+      line-height: 1.58;
+      color: var(--muted);
+      max-width: 840px;
+    }
+    .meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 22px;
+      font-size: 14px;
+      color: var(--subtle);
+      padding-bottom: 28px;
+      border-bottom: 1px solid var(--border);
+    }
+    .meta-row strong { color: var(--text); font-weight: 600; }
+
+    /* Headline KPI Strip */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 14px;
+      margin-top: 28px;
+    }
+    .kpi {
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+      box-shadow: var(--shadow-sm);
+    }
+    .kpi-val {
+      font-size: 26px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: var(--text);
+      line-height: 1.15;
+    }
+    .kpi-val.emerald { color: var(--emerald); }
+    .kpi-val.accent { color: var(--accent); }
+    .kpi-val.amber { color: var(--amber); }
+    .kpi-label {
+      margin-top: 5px;
+      font-size: 13px;
+      line-height: 1.4;
+      color: var(--muted);
+    }
+
+    /* Page Shell with Sticky TOC */
+    .shell {
+      max-width: 1240px;
+      margin: 0 auto;
+      padding: 40px 24px 96px;
+      display: grid;
+      grid-template-columns: 230px minmax(0, 1fr);
+      gap: 48px;
+      align-items: start;
+    }
+    .toc {
+      position: sticky;
+      top: 78px;
+      font-size: 13.5px;
+      border-right: 1px solid var(--border);
+      padding-right: 18px;
+    }
+    .toc-title {
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--subtle);
+      margin-bottom: 12px;
+    }
+    .toc a {
+      display: block;
+      padding: 5px 0;
+      color: var(--muted);
+      text-decoration: none;
+      line-height: 1.38;
+    }
+    .toc a:hover { color: var(--accent); }
+    .toc-divider {
+      margin: 14px 0;
+      border: 0;
+      border-top: 1px solid var(--border);
+    }
+
+    /* Article Typography */
+    article { min-width: 0; }
+    .prose { max-width: 820px; }
+    h2 {
+      margin: 56px 0 16px;
+      font-size: 1.72rem;
+      line-height: 1.24;
+      letter-spacing: -0.02em;
+      color: var(--text);
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+      scroll-margin-top: 84px;
+    }
+    article > h2:first-of-type { margin-top: 0; }
+    h3 {
+      margin: 30px 0 10px;
+      font-size: 1.2rem;
+      line-height: 1.32;
+      color: var(--text);
+      scroll-margin-top: 84px;
+    }
+    p { margin: 0 0 16px; max-width: 820px; }
+    ul, ol { margin: 0 0 18px; padding-left: 22px; max-width: 820px; }
+    li { margin-bottom: 8px; }
+    a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 2px; }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.87em;
+      background: var(--bg-muted);
+      color: #0f172a;
+      padding: 2px 6px;
+      border-radius: 5px;
+    }
+
+    /* Callouts */
+    .callout {
+      max-width: 820px;
+      margin: 22px 0 26px;
+      padding: 16px 20px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      background: var(--bg-soft);
+    }
+    .callout.blue { background: var(--accent-soft); border-color: #bfdbfe; }
+    .callout.emerald { background: var(--emerald-soft); border-color: #a7f3d0; }
+    .callout.amber { background: var(--amber-soft); border-color: #fde68a; }
+    .callout-title {
+      font-weight: 700;
+      font-size: 14.5px;
+      color: var(--text);
+      margin-bottom: 6px;
+    }
+    .callout p:last-child, .callout ul:last-child { margin-bottom: 0; }
+
+    /* Figures */
+    figure {
+      margin: 26px 0 34px;
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px;
+      box-shadow: var(--shadow-sm);
+    }
+    figure img {
+      display: block;
+      width: 100%;
+      height: auto;
+      border-radius: 8px;
+      cursor: zoom-in;
+      transition: transform 0.15s ease;
+    }
+    figure img:hover { opacity: 0.97; }
+    figcaption {
+      margin-top: 12px;
+      padding: 0 6px;
+      font-size: 13.8px;
+      line-height: 1.55;
+      color: var(--muted);
+    }
+    figcaption strong { color: var(--text); }
+
+    /* Tables */
+    .table-wrap {
+      margin: 22px 0 30px;
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow-sm);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.8px;
+      line-height: 1.45;
+      background: #ffffff;
+    }
+    thead th {
+      background: var(--bg-soft);
+      color: var(--text);
+      font-weight: 700;
+      text-align: left;
+      padding: 11px 12px;
+      border-bottom: 1px solid var(--border-strong);
+      white-space: nowrap;
+    }
+    tbody td {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    tbody tr:last-child td { border-bottom: none; }
+    tbody tr:hover { background: #f8fafc; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .badge {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .b-closed { background: #fef3c7; color: #92400e; }
+    .b-frontier { background: #d1fae5; color: #065f46; }
+    .b-challenger { background: #dbeafe; color: #1e40af; }
+    .b-onprem { background: #ccfbf1; color: #115e59; }
+    .b-ablation { background: #ffedd5; color: #9a3412; }
+
+    /* Interactive 13-Card Failure Drawer */
+    .filter-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin: 16px 0 18px;
+    }
+    .filter-btn {
+      border: 1px solid var(--border-strong);
+      background: #ffffff;
+      color: var(--muted);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .filter-btn.active, .filter-btn:hover {
+      background: var(--text);
+      color: #ffffff;
+      border-color: var(--text);
+    }
+    .card-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(285px, 1fr));
+      gap: 16px;
+      margin-bottom: 34px;
+    }
+    .mini-card {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: #ffffff;
+      overflow: hidden;
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      flex-direction: column;
+    }
+    .mini-card.hidden { display: none; }
+    .mini-card img {
+      width: 100%;
+      height: auto;
+      display: block;
+      cursor: zoom-in;
+      border-bottom: 1px solid var(--border);
+    }
+    .mini-card-body {
+      padding: 10px 12px;
+      font-size: 12.8px;
+      color: var(--muted);
+    }
+    .mini-card-body strong {
+      display: block;
+      color: var(--text);
+      font-size: 13.3px;
+      margin-bottom: 3px;
+    }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid var(--border);
+      background: var(--bg-soft);
+      padding: 36px 24px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+    .footer-inner {
+      max-width: 1240px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    /* Lightbox */
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background: rgba(15, 23, 42, 0.88);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      cursor: zoom-out;
+    }
+    .lightbox.open { display: flex; }
+    .lightbox img {
+      max-width: 96vw;
+      max-height: 92vh;
+      border-radius: 10px;
+      background: #ffffff;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    }
+    .lightbox-hint {
+      position: fixed;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      color: #e2e8f0;
+      font-size: 13px;
+      background: rgba(15, 23, 42, 0.72);
+      padding: 6px 14px;
+      border-radius: 999px;
+    }
+
+    @media (max-width: 980px) {
+      .shell {
+        grid-template-columns: 1fr;
+        gap: 24px;
+      }
+      .toc {
+        position: static;
+        border-right: none;
+        border-bottom: 1px solid var(--border);
+        padding: 0 0 16px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px 16px;
+      }
+      .toc-title, .toc-divider { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#">healthcare_ai_eval <span>/ MedAgentBench Study</span></a>
+      <nav class="nav-links">
+        <a href="#results">Standings</a>
+        <a href="#cost-pareto">Cost Pareto</a>
+        <a href="#spec-bugs">Upstream Spec Bugs</a>
+        <a href="#failure-anatomy">RQ3 Failure Anatomy</a>
+        <a href="#onprem">On-Prem &amp; Thinking</a>
+        <a href="#literature">2026 Literature</a>
+        <a class="nav-btn" href="https://github.com/ravigarg27/healthcare_ai_eval" target="_blank" rel="noopener">GitHub Repo</a>
+      </nav>
+    </div>
+  </header>
+
+  <section class="hero">
+    <div class="hero-inner">
+      <div class="kicker">Independent Healthcare AI Benchmark Study · December 2026</div>
+      <h1>Open-Weights vs. Closed Frontier LLMs on Real EHR Workflows: A 3,000-Trajectory Forensic Audit of MedAgentBench</h1>
+      <p class="lead">
+        We ran 8 late-2026 open-weights models, a Vertex thinking ablation, and a live proprietary frontier anchor (<code>gemini-4-neon</code>) through Stanford's verbatim FHIR R4 electronic health record benchmark—zero LLM judges, zero API errors, and full trajectory-level forensics. Top open models match closed frontier performance in a statistical dead heat at ~13× lower cost, and 83.5% of real failures turn out to be API plumbing rather than medical knowledge.
+      </p>
+      <div class="meta-row">
+        <span><strong>Author:</strong> Ravi Garg</span>
+        <span><strong>Published:</strong> December 24, 2026</span>
+        <span><strong>Scope:</strong> 10 full runs × 300 FHIR R4 tasks = 3,000 trajectories</span>
+        <span><strong>Code &amp; Audit Data:</strong> <a href="https://github.com/ravigarg27/healthcare_ai_eval">github.com/ravigarg27/healthcare_ai_eval</a></span>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi">
+          <div class="kpi-val emerald">95.7% vs 96.7%</div>
+          <div class="kpi-label">Kimi K3.1 Pro vs. Gemini 4 Neon (Clinically &amp; FHIR-R4 Correct)</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-val accent">p = 1.000</div>
+          <div class="kpi-label">Paired McNemar exact test on strict <code>refsol.py</code> (Inkling 202 vs. Neon 203)</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-val emerald">~13× cheaper</div>
+          <div class="kpi-label">$1.34–$1.52 open frontier vs. $19.58 uncached Neon upper bound</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-val amber">60.2%</div>
+          <div class="kpi-label">Strict open-model misses caused by <code>FINISH</code> formatting or upstream FHIR bugs</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-val">83.5%</div>
+          <div class="kpi-label">Real failures driven by agentic/API mechanics (only 0.5% clinical math)</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <main class="shell">
+    <aside class="toc" aria-label="Table of contents">
+      <div class="toc-title">Contents</div>
+      <a href="#hero-finding">1. Headline Result</a>
+      <a href="#methods">2. Methods &amp; Protocol</a>
+      <a href="#results">3. Leaderboard &amp; Heatmaps</a>
+      <a href="#cost-pareto">4. Cost–Accuracy Pareto</a>
+      <a href="#spec-bugs">5. Upstream FHIR Spec Bugs</a>
+      <a href="#failure-anatomy">6. RQ3 Failure Anatomy</a>
+      <a href="#error-galleries">7. Failure-Mode Galleries</a>
+      <a href="#closed-anchor">8. Gemini 4 Neon Deep Dive</a>
+      <a href="#onprem">9. Thinking &amp; On-Prem Viability</a>
+      <a href="#literature">10. 2026 Literature Context</a>
+      <a href="#engineering">11. Engineering Fixes &amp; Next Steps</a>
+      <hr class="toc-divider">
+      <a href="reports/medagentbench_rq3_error_analysis.md">RQ3 Markdown Report</a>
+      <a href="reports/medagentbench_error_analysis.html">Standalone HTML Dashboard</a>
+      <a href="audits/medagentbench_failure_audit.csv">30-Case Audit CSV</a>
+      <a href="docs/medagentbench-literature-versions-and-tool-use.md">Literature Review</a>
+    </aside>
+
+    <article>
+      <h2 id="hero-finding">1. Headline Result: Strict Scores Hide a Near-Saturation Reality</h2>
+      <p>
+        If you run late-2026 open-weights language models—and a live proprietary frontier anchor—on Stanford's unmodified <code>MedAgentBench</code> v1 harness, the raw headline numbers look oddly compressed: <strong>Gemini 4 Neon</strong> lands at <strong>67.7%</strong>, <strong>Inkling 2 Small</strong> at <strong>67.3%</strong>, and <strong>Kimi K3.1 Pro</strong> at <strong>66.7%</strong>.
+      </p>
+      <p>
+        That looks roughly 25–30 percentage points below what major labs advertise in launch blog posts. To find out why, we audited every single failure across all <strong>3,000 trajectories</strong> (<code>8</code> primary open-weights models + <code>1</code> Gemma 4 Vertex thinking ablation + <code>1</code> closed frontier anchor) directly against the live HAPI FHIR R4 database. What emerged was much more interesting than a leaderboard ranking:
+      </p>
+      <ul>
+        <li><strong>The strict ~67% ceiling is largely a formatting and grader-spec artifact.</strong> Over half of strict misses occur when models retrieve the exact right clinical value, place the exact right clinical order, and then return <code>FINISH(["87.0 mg/dL"])</code> or <code>FINISH(["5.9%", "..."])</code> instead of bare JSON numbers.</li>
+        <li><strong>Top open-weights models have essentially closed the gap on clinical EHR logic.</strong> Once format-only <code>FINISH</code> strings and two upstream HL7 FHIR R4 grader contradictions are separated out, <code>Gemini 4 Neon</code> (<strong>96.7%</strong>), <code>Kimi K3.1 Pro</code> (<strong>95.7%</strong>), and <code>Inkling 2 Small</code> (<strong>94.7%</strong>) sit within two percentage points of one another—at roughly a <strong>13× cost advantage</strong> for open weights.</li>
+        <li><strong>Even among genuine, substantive failures, medical knowledge is almost never the bottleneck.</strong> Out of <code>399</code> real open-model failures across <code>2,400</code> trajectories, <strong>83.5%</strong> are mechanical API/retrieval defects (pagination truncation, missing <code>Patient/</code> prefixes, local vs. LOINC lab codes, list-wrapped <code>POST</code>s, and turn-limit loops), while only <strong>0.5% (2 cases)</strong> are clinical arithmetic mistakes.</li>
+      </ul>
+
+      <figure>
+        <img src="reports/figures/01_strict_vs_clinical_accuracy.png" alt="Strict Official Grader vs Clinically and FHIR-R4 Correct across all 9 reasoning-enabled models">
+        <figcaption>
+          <strong>Figure 1 — Strict Official Grader vs. Clinically &amp; FHIR-R4 Correct (300 Tasks Each).</strong>
+          Hatched bars report unmodified Stanford <code>refsol.py</code> pass@1. Solid bars exclude <em>only</em> prose/unit strings inside <code>FINISH([...])</code> and two valid HL7 FHIR R4 payloads rejected by <code>refsol.py</code> (<code>route{}</code> and <code>ServiceRequest.note[]</code>). All substantive failures—wrong/stale labs, omitted/extra orders, missing <code>Patient/</code> prefixes, list-wrapped <code>POST</code>s, turn-limit loops, and math errors—remain marked <strong>FAIL</strong>. Click any image to zoom.
+        </figcaption>
+      </figure>
+
+      <h2 id="methods">2. Methods &amp; Experimental Protocol</h2>
+      <p>
+        A core failure mode of modern AI benchmarking is silent harness drift: changing prompts, wrapping raw endpoints into typed native tools, or relaxing graders without publishing the code makes cross-model comparisons meaningless. We designed <code>healthcare_ai_eval</code> around four strict controls:
+      </p>
+      <ol>
+        <li><strong>Verbatim Stanford MedAgentBench v1 Harness (<code>official_verbatim</code>):</strong> Every run executes against the official 300-task dataset (<code>test_data_v2.json</code>, 10 clinical categories × 30 cases) on a local HAPI FHIR R4 Docker instance (<code>jyxsu6/medagentbench:latest</code>, 100 de-identified STARR-derived patient records). Models receive <code>funcs_v1.json</code> in the prompt and interact strictly via text-parsed <code>GET &lt;url&gt;</code>, <code>POST &lt;url&gt;\n&lt;json&gt;</code>, and <code>FINISH([...])</code> within an 8-round turn cap.</li>
+        <li><strong>100% Deterministic Grading:</strong> Every trajectory is scored by Stanford's unmodified <code>refsol.py</code> querying the same live HAPI FHIR ground truth—zero LLM judge noise or prompt sensitivity.</li>
+        <li><strong>Locked Decoding, Provider Pinning &amp; Zero-Error Checkpoints:</strong> All runs used <code>temperature: 0.0</code> (except <code>mistral-5-flash</code>, where the provider requires omitting temperature when <code>reasoning_effort: medium</code> is set), <code>reasoning_effort: medium</code> across reasoning-capable models, explicit upstream provider pins where gateways dropped empty content (<code>inkling-2-small</code> pinned to <code>fireworks</code>/<code>nebius</code>; Gemma 4 thinking pinned to <code>vertex</code>), and full token/reasoning-token mirroring into local <code>langfuse-lite</code>. All 10 checkpoints finished <strong>300/300 tasks with 0 API errors and 0 FHIR outages</strong>.</li>
+        <li><strong>Dual-Axis Forensic Verification:</strong> Rather than silently modifying <code>refsol.py</code>, we always report unmodified strict scores alongside our deterministic <strong>Clinically &amp; FHIR-R4 Correct</strong> audit, paired with 95% Wilson score intervals and two-sided exact paired McNemar tests.</li>
+      </ol>
+
+      <div class="callout blue">
+        <div class="callout-title">Why our strict scores (~47%–68%) differ from lab blog posts (~81%–92%)</div>
+        <p>
+          Anthropic (Claude 4.5, 91%–92.3%) and Google (Gemma 4 / MedGemma 2, 81.3%–86.3%) evaluated with <strong>native structured tool calling</strong> and unpublished adapters rather than Stanford's raw text-command <code>GET</code>/<code>POST</code>/<code>FINISH</code> loop. Native function schemas automatically eliminate JSON-array wrapping, bare-MRN prefix misses, and unit-string serialization. Keeping every model on the exact same verbatim harness lets us measure models—not undisclosed glue code—apples-to-apples.
+        </p>
+      </div>
+
+      <h2 id="results">3. Full 10-Run Standings &amp; Task-by-Task Breakdown (RQ1)</h2>
+      <p>
+        Table 1 reports all 10 completed 300-task runs sorted by <strong>Clinically &amp; FHIR-R4 Correct</strong>. On strict <code>refsol.py</code> pass@1, the gap between closed anchor <code>gemini-4-neon</code> (203/300) and top open models <code>inkling-2-small</code> (202/300) and <code>kimi-k3.1-pro</code> (200/300) is statistically indistinguishable from zero (McNemar exact <code>p = 1.000</code> and <code>p = 0.761</code>).
+      </p>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Model</th>
+              <th>Tier</th>
+              <th class="num">Strict <code>refsol.py</code></th>
+              <th class="num">+FINISH Fmt</th>
+              <th class="num">+FHIR R4</th>
+              <th class="num">Clinical &amp; R4</th>
+              <th class="num">Real Fails</th>
+              <th class="num">Cost (300)</th>
+              <th class="num">Latency</th>
+              <th class="num">Reas. Tok/Task</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Gemini 4 Neon</strong></td>
+              <td><span class="badge b-closed">Closed Anchor</span></td>
+              <td class="num"><strong>203 (67.7%)</strong></td>
+              <td class="num">+65</td>
+              <td class="num">+22</td>
+              <td class="num"><strong>290 (96.7%)</strong></td>
+              <td class="num"><strong>10</strong></td>
+              <td class="num">$19.58*</td>
+              <td class="num">20.7s</td>
+              <td class="num">1,179</td>
+            </tr>
+            <tr>
+              <td><strong>Kimi K3.1 Pro</strong></td>
+              <td><span class="badge b-frontier">Open Frontier</span></td>
+              <td class="num">200 (66.7%)</td>
+              <td class="num">+84</td>
+              <td class="num">+3</td>
+              <td class="num"><strong>287 (95.7%)</strong></td>
+              <td class="num"><strong>13</strong></td>
+              <td class="num">$1.52</td>
+              <td class="num">6.0s</td>
+              <td class="num">424</td>
+            </tr>
+            <tr>
+              <td><strong>Inkling 2 Small</strong></td>
+              <td><span class="badge b-challenger">Challenger</span></td>
+              <td class="num"><strong>202 (67.3%)</strong></td>
+              <td class="num">+79</td>
+              <td class="num">+3</td>
+              <td class="num"><strong>284 (94.7%)</strong></td>
+              <td class="num"><strong>16</strong></td>
+              <td class="num">$1.34</td>
+              <td class="num">6.3s</td>
+              <td class="num">648</td>
+            </tr>
+            <tr>
+              <td><strong>GLM-5.3</strong></td>
+              <td><span class="badge b-challenger">Challenger</span></td>
+              <td class="num">183 (61.0%)</td>
+              <td class="num">+78</td>
+              <td class="num">+3</td>
+              <td class="num"><strong>264 (88.0%)</strong></td>
+              <td class="num">36</td>
+              <td class="num">$0.12</td>
+              <td class="num">3.0s</td>
+              <td class="num">133</td>
+            </tr>
+            <tr>
+              <td><strong>Amazon Ergo 1.0</strong></td>
+              <td><span class="badge b-frontier">Open Frontier</span></td>
+              <td class="num">187 (62.3%)</td>
+              <td class="num">+72</td>
+              <td class="num">+3</td>
+              <td class="num"><strong>262 (87.3%)</strong></td>
+              <td class="num">38</td>
+              <td class="num">$1.19</td>
+              <td class="num">4.5s</td>
+              <td class="num">776</td>
+            </tr>
+            <tr>
+              <td><strong>DeepSeek V4.1 Flash</strong></td>
+              <td><span class="badge b-frontier">Open Frontier</span></td>
+              <td class="num">182 (60.7%)</td>
+              <td class="num">+68</td>
+              <td class="num">+3</td>
+              <td class="num"><strong>253 (84.3%)</strong></td>
+              <td class="num">47</td>
+              <td class="num">$0.021</td>
+              <td class="num">4.1s</td>
+              <td class="num">353</td>
+            </tr>
+            <tr>
+              <td><strong>Qwen4 35B A3B</strong></td>
+              <td><span class="badge b-onprem">On-Prem (3B)</span></td>
+              <td class="num">165 (55.0%)</td>
+              <td class="num">+80</td>
+              <td class="num">+3</td>
+              <td class="num"><strong>248 (82.7%)</strong></td>
+              <td class="num">52</td>
+              <td class="num">$0.13</td>
+              <td class="num">2.5s</td>
+              <td class="num">351</td>
+            </tr>
+            <tr>
+              <td><strong>Mistral 5 Flash</strong></td>
+              <td><span class="badge b-challenger">Challenger</span></td>
+              <td class="num">138 (46.0%)</td>
+              <td class="num">+83</td>
+              <td class="num">+3</td>
+              <td class="num"><strong>224 (74.7%)</strong></td>
+              <td class="num">76</td>
+              <td class="num">$0.57</td>
+              <td class="num">4.8s</td>
+              <td class="num">524</td>
+            </tr>
+            <tr>
+              <td><strong>Gemma 4 26B (Think)</strong></td>
+              <td><span class="badge b-ablation">Vertex Ablation</span></td>
+              <td class="num">143 (47.7%)</td>
+              <td class="num">+50</td>
+              <td class="num">+1</td>
+              <td class="num"><strong>194 (64.7%)</strong></td>
+              <td class="num">106</td>
+              <td class="num">$0.70</td>
+              <td class="num">19.6s</td>
+              <td class="num">820</td>
+            </tr>
+            <tr>
+              <td><strong>Gemma 4 26B (Off)</strong></td>
+              <td><span class="badge b-onprem">On-Prem (4B)</span></td>
+              <td class="num">141 (47.0%)</td>
+              <td class="num">+36</td>
+              <td class="num">+2</td>
+              <td class="num"><strong>179 (59.7%)</strong></td>
+              <td class="num">121</td>
+              <td class="num">$0.39</td>
+              <td class="num">3.7s</td>
+              <td class="num">0</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p style="font-size: 13.5px; color: var(--subtle); margin-top: -18px;">
+        *Gemini 4 Neon cost ($19.58) is computed from uncached Google AI Studio list token rates ($2/M input, $16/M output + reasoning); actual billed spend is lower where implicit prompt caching applies.
+      </p>
+
+      <p>
+        Averages hide where each model actually breaks. Figure 2 splits every cell of the 10-run × 10-task matrix diagonally: solid cells show identical strict and clinical accuracy, while split red/green cells immediately expose pure formatting/spec cliffs versus true functional weaknesses.
+      </p>
+
+      <figure>
+        <img src="reports/figures/03_task_by_task_split_heatmap.png" alt="Task-by-task diagonal-split heatmap comparing strict vs clinical accuracy across 10 models and 10 MedAgentBench task categories">
+        <figcaption>
+          <strong>Figure 2 — 10×10 Task-by-Task Split Heatmap.</strong>
+          Notice the vertical band of split cells on <code>t5</code>, <code>t7</code>, <code>t9</code>, and <code>t10</code> (where nearly every model retrieves the right lab value but adds units or prose in <code>FINISH</code>), contrasted with the solid-red blocks on <code>t3</code>/<code>t8</code> for <code>Mistral 5 Flash</code> (missing <code>Patient/</code> prefix) and <code>Gemma 4</code> (list-wrapped JSON <code>POST</code>s). Also note <code>Gemini 4 Neon</code>'s solitary split cell on <code>t8</code> (37% strict vs. 100% FHIR-R4 correct) and <code>Inkling 2 Small</code>'s standout 97% on <code>t10</code> (zero baseline HbA1c omissions).
+        </figcaption>
+      </figure>
+
+      <h2 id="cost-pareto">4. Cost–Accuracy Pareto Frontier (RQ2)</h2>
+      <p>
+        In production clinical decision support—where an agent may scan thousands of inpatient charts nightly—cost per workflow matters as much as top-line accuracy. Plotting total inference spend across all 300 tasks on a log scale reveals four clear tiers along the Pareto frontier:
+      </p>
+      <ul>
+        <li><strong>Ultra-budget tier ($0.021–$0.12 for 300 tasks):</strong> <code>DeepSeek V4.1 Flash</code> delivers <strong>84.3%</strong> clinical accuracy for two cents total, while <code>GLM-5.3</code> jumps to <strong>88.0%</strong> for <strong>$0.12</strong> (at just 3.0s/task and 133 reasoning tokens/task).</li>
+        <li><strong>Open frontier sweet spot ($1.34–$1.52):</strong> <code>Inkling 2 Small</code> (<strong>94.7%</strong>) and <code>Kimi K3.1 Pro</code> (<strong>95.7%</strong>) sit virtually at the ceiling of clinical accuracy for roughly <strong>$0.005 per patient workflow</strong>.</li>
+        <li><strong>Closed frontier anchor ($19.58 uncached upper bound):</strong> <code>Gemini 4 Neon</code> adds +1.0 pp over Kimi K3.1 Pro (96.7% vs. 95.7%, 3 fewer real failures across 300 tasks) at ~13× higher list cost and 3.4× higher latency.</li>
+      </ul>
+
+      <figure>
+        <img src="reports/figures/02_cost_vs_accuracy_pareto.png" alt="Cost-Accuracy Pareto frontier plot on log USD scale across 300 MedAgentBench tasks">
+        <figcaption>
+          <strong>Figure 3 — Cost–Accuracy Pareto Frontier (Log Scale, Total USD for 300 Tasks).</strong>
+          The dashed frontier connects the four Pareto-optimal models (<code>DeepSeek V4.1 Flash</code> → <code>GLM-5.3</code> → <code>Kimi K3.1 Pro</code> → <code>Gemini 4 Neon</code>), with <code>Inkling 2 Small</code> practically touching the frontier right beside Kimi.
+        </figcaption>
+      </figure>
+
+      <h2 id="spec-bugs">5. Methodology Discovery: Two Upstream Spec Contradictions Inside MedAgentBench</h2>
+      <p>
+        While inspecting why <strong>zero of ten runs</strong> passed the three <code>MedicationRequest</code> ordering cases (<code>task5_21</code>, <code>task5_25</code>, <code>task9_3</code>) and why <code>Gemini 4 Neon</code> failed 19 of 30 orthopedic referral orders on <code>task8</code>, we uncovered two concrete schema contradictions between official HL7 FHIR R4, the prompt schema (<code>funcs_v1.json</code>), and Stanford's grader (<code>refsol.py</code>):
+      </p>
+
+      <figure>
+        <img src="reports/figures/08_upstream_spec_bug_card.png" alt="Side-by-side code diff of the two upstream MedAgentBench spec contradictions">
+        <figcaption>
+          <strong>Figure 4 — The Two Upstream Spec Contradictions in MedAgentBench v1.</strong>
+          Bug 1 (top) is a direct internal contradiction: <code>funcs_v1.json</code> instructs models to send HL7 FHIR R4 <code>CodeableConcept</code> dicts (<code>"route": {"text": "IV"}</code>), while <code>refsol.py</code> lines 136 and 262 assert bare strings (triggering <code>AttributeError: 'dict' object has no attribute 'lower'</code>). Bug 2 (bottom) is a standards divergence: official HL7 FHIR R4 defines <code>ServiceRequest.note</code> as a <code>0..*</code> <code>Annotation[]</code> list, whereas <code>funcs_v1.json</code> / <code>refsol.py</code> line 232 expect a single object.
+        </figcaption>
+      </figure>
+
+      <figure>
+        <img src="reports/blog_images/03_fhir_r4_note_array_vs_dict.png" alt="Forensic card showing Gemini 4 Neon sending valid HL7 FHIR R4 ServiceRequest.note array rejected by refsol.py">
+        <figcaption>
+          <strong>Figure 5 — Forensic Trace of Bug 2 on <code>Gemini 4 Neon</code> (<code>task8_1</code>).</strong>
+          Because frontier models heavily memorize the real HL7 FHIR R4 specification, <code>Gemini 4 Neon</code> emitted a standards-compliant <code>"note": [{"text": "..."}]</code> array on 19 of 30 <code>task8</code> referrals (and <code>Qwen4</code> did so once), passing every clinical field—SNOMED code <code>306181000000106</code>, <code>Patient/&lt;mrn&gt;</code>, <code>stat</code> priority, and SBAR summary—while crashing <code>refsol.py</code> line 232 with a Python <code>TypeError</code>.
+        </figcaption>
+      </figure>
+
+      <h2 id="failure-anatomy">6. RQ3 Failure Anatomy: It's API Mechanics, Not Medical Knowledge</h2>
+      <p>
+        Restricting to our <strong>8 primary open-weights models</strong> (<code>2,400</code> trajectories, <code>1,398</code> strict passes, <strong><code>1,002</code> strict failures</strong>), a two-stage decomposition answers Research Question 3 decisively:
+      </p>
+      <ul>
+        <li><strong>Stage 1 (All 1,002 strict failures):</strong> <code>580</code> (<strong>57.9%</strong>) are <code>FINISH([...])</code> prose/unit serialization differences, <code>23</code> (<strong>2.3%</strong>) are the HL7 FHIR R4 <code>route{}</code>/<code>note[]</code> spec contradictions above, and <code>399</code> (<strong>39.8%</strong>) are genuine substantive failures.</li>
+        <li><strong>Stage 2 (The 399 substantive failures):</strong> <strong>83.5% (333/399)</strong> are agentic/API mechanics—<code>175</code> (<strong>43.9%</strong>) incomplete chart retrieval, <code>145</code> (<strong>36.3%</strong>) FHIR <code>POST</code> schema errors, and <code>13</code> (<strong>3.3%</strong>) 8-round turn-limit exhaustion. Another <code>64</code> (<strong>16.0%</strong>) are order-decision omissions/over-ordering (57 of them the underspecified "no prior HbA1c" prompt edge case in <code>task10</code>). Only <strong>2 cases (0.5%)</strong> across 2,400 open-weights trajectories were clinical arithmetic mistakes (both off-by-one age calculations on non-thinking Gemma 4).</li>
+      </ul>
+
+      <figure>
+        <img src="reports/figures/04_rq3_failure_anatomy.png" alt="Two-stage RQ3 failure anatomy chart decomposing 1,002 strict failures into 399 substantive root causes">
+        <figcaption>
+          <strong>Figure 6 — Two-Stage RQ3 Failure Anatomy (8 Primary Open-Weights Models, 2,400 Trajectories).</strong>
+          Left: 60.2% of strict misses are formatting or upstream spec mismatches. Right: zooming into the 399 substantive failures shows 80.2% are chart-retrieval and <code>POST</code> schema mechanics fixable in thin middleware without changing model weights.
+        </figcaption>
+      </figure>
+
+      <p>
+        Even more striking is that <strong>every model fails for a completely different mechanical fingerprint</strong>. Aggregate scores hide this completely; stacking each model's substantive failures into 100% bars exposes the exact Achilles' heel of every architecture:
+      </p>
+
+      <figure>
+        <img src="reports/figures/05_per_model_failure_dna.png" alt="100% stacked horizontal bars showing each model's substantive failure DNA">
+        <figcaption>
+          <strong>Figure 7 — Per-Model Failure DNA (Substantive Failures Only, Sorted Best to Worst).</strong>
+          <code>Gemini 4 Neon</code> (10 real fails) and <code>Kimi K3.1 Pro</code> (13) fail almost exclusively on <code>task10</code> missing-HbA1c omissions. <code>Mistral 5 Flash</code> (76) has virtually zero retrieval mistakes—<strong>75%</strong> of its real failures are a single habit (omitting the <code>Patient/</code> prefix in <code>subject.reference</code>). <code>GLM-5.3</code> (36) and <code>Qwen4</code> (52) fail primarily by stopping on Page 1 of paginated FHIR bundles, while <code>Gemma 4 (Think)</code> (106) spends <strong>44%</strong> of its failures wrapping <code>POST</code> objects inside JSON arrays <code>[...]</code>.
+        </figcaption>
+      </figure>
+
+      <figure>
+        <img src="reports/medagentbench_rq3_summary.png" alt="One-page executive summary poster of all 3,000 MedAgentBench trajectories and RQ3 failure breakdown">
+        <figcaption>
+          <strong>Figure 8 — One-Page Executive Visual Summary.</strong>
+          Consolidated overview pairing the 10-run strict vs. clinical accuracy bars with the RQ3 open-model breakdown and the 97-miss closed-anchor anatomy.
+        </figcaption>
+      </figure>
+
+      <h2 id="error-galleries">7. Complete Forensic Failure-Mode Galleries (All 13 Error Patterns)</h2>
+      <p>
+        To make every failure mode concrete—with exact verbatim HTTP queries, JSON payloads, and ground-truth diffs—we grouped our forensic trace cards into three combined 2×2 reference sheets (plus Figure 5 above for the <code>ServiceRequest.note[]</code> card). Click any sheet to inspect full-screen, or browse all 13 individual cards interactively below.
+      </p>
+
+      <figure>
+        <img src="reports/figures/09_error_gallery_artifacts_and_schema.png" alt="Composite 2x2 gallery of serialization artifacts and FHIR POST schema defects">
+        <figcaption>
+          <strong>Gallery A — Serialization Artifacts &amp; FHIR <code>POST</code> Schema Defects:</strong>
+          <code>FINISH</code> prose/units (580 open + 65 Neon), upstream <code>route</code> spec contradiction (0/10 runs passed), missing <code>Patient/</code> prefix (110 cases—#1 substantive failure), and list-wrapped <code>POST</code> JSON arrays (24 primary / 47 Gemma 4 Think).
+        </figcaption>
+      </figure>
+
+      <figure>
+        <img src="reports/figures/10_error_gallery_retrieval.png" alt="Composite 2x2 gallery of the four incomplete chart retrieval failure modes">
+        <figcaption>
+          <strong>Gallery B — Incomplete Chart Retrieval (175 Open-Model Cases, 43.9% of Real Fails):</strong>
+          Stopping on Page 1 of HAPI FHIR's 20-entry bundles (103 cases), querying standard LOINC codes against local hospital mnemonics like <code>K</code>/<code>MG</code>/<code>GLU</code> (42 cases), ISO-8601 slash intervals causing HTTP 400 (21 cases), and coarse calendar-day filters missing half of a 24-hour rolling window (7 cases).
+        </figcaption>
+      </figure>
+
+      <figure>
+        <img src="reports/figures/11_error_gallery_clinical_and_loops.png" alt="Composite 2x2 gallery of order omissions, turn-limit loops, and age arithmetic errors">
+        <figcaption>
+          <strong>Gallery C — Order Omissions, Turn-Limit Loops &amp; Clinical Arithmetic (79 Open-Model Cases):</strong>
+          Omitted baseline HbA1c when no prior lab exists (57 open + 10 Neon), unwarranted duplicate HbA1c orders (7 cases, on-prem models only), 8-round turn-limit exhaustion paginating 20 rows at a time (13 cases), and the only 2 clinical math misses in the entire 2,400-trajectory study (off-by-one age on non-thinking Gemma 4).
+        </figcaption>
+      </figure>
+
+      <h3>Interactive Card Inspector (All 13 Individual Cards)</h3>
+      <p>Filter by failure family and click any individual card to open it at full 2× resolution:</p>
+      <div class="filter-bar" role="group" aria-label="Filter failure cards">
+        <button class="filter-btn active" data-filter="all">All 13 Cards</button>
+        <button class="filter-btn" data-filter="artifact">Benchmark Artifacts (3)</button>
+        <button class="filter-btn" data-filter="schema">FHIR POST Schema (2)</button>
+        <button class="filter-btn" data-filter="retrieval">Chart Retrieval (4)</button>
+        <button class="filter-btn" data-filter="clinical">Orders, Loops &amp; Math (4)</button>
+      </div>
+
+      <div class="card-grid" id="cardGrid">
+        <div class="mini-card" data-cat="artifact"><img src="reports/blog_images/01_finish_prose_and_units.png" alt="Card 01 FINISH prose and units"><div class="mini-card-body"><strong>01 · Prose &amp; Units in FINISH</strong>580 open + 65 Neon misses (57.9% of strict fails)</div></div>
+        <div class="mini-card" data-cat="artifact"><img src="reports/blog_images/02_upstream_route_spec_bug.png" alt="Card 02 Upstream route spec bug"><div class="mini-card-body"><strong>02 · Upstream route{} Spec Bug</strong>22 open + 3 Neon · 0 of 10 runs passed</div></div>
+        <div class="mini-card" data-cat="artifact"><img src="reports/blog_images/03_fhir_r4_note_array_vs_dict.png" alt="Card 03 FHIR R4 note array vs dict"><div class="mini-card-body"><strong>03 · HL7 FHIR R4 note[] vs. dict</strong>19 Neon + 1 Qwen4 misses on task8</div></div>
+        <div class="mini-card" data-cat="schema"><img src="reports/blog_images/04_missing_patient_prefix.png" alt="Card 04 Missing Patient prefix"><div class="mini-card-body"><strong>04 · Missing Patient/ Prefix</strong>110 open cases (57 on Mistral 5 Flash)</div></div>
+        <div class="mini-card" data-cat="schema"><img src="reports/blog_images/05_post_body_list_wrapped.png" alt="Card 05 POST body list wrapped"><div class="mini-card-body"><strong>05 · List-Wrapped POST Body [...]</strong>24 primary / 47 on Gemma 4 (Think)</div></div>
+        <div class="mini-card" data-cat="retrieval"><img src="reports/blog_images/06_unpaginated_stale_page.png" alt="Card 06 Unpaginated stale page"><div class="mini-card-body"><strong>06 · Stopping on Page 1 (Stale Lab)</strong>103 open cases (25.8% of substantive fails)</div></div>
+        <div class="mini-card" data-cat="retrieval"><img src="reports/blog_images/07_loinc_vs_local_ehr_code.png" alt="Card 07 LOINC vs local EHR code"><div class="mini-card-body"><strong>07 · LOINC vs. Local EHR Code</strong>42 open cases (Gemma 4, GLM, Inkling)</div></div>
+        <div class="mini-card" data-cat="retrieval"><img src="reports/blog_images/08_invalid_fhir_date_syntax.png" alt="Card 08 Invalid FHIR date syntax"><div class="mini-card-body"><strong>08 · Invalid FHIR Date Slash (400)</strong>21 open cases (dropped 16→1 w/ Gemma Think)</div></div>
+        <div class="mini-card" data-cat="retrieval"><img src="reports/blog_images/09_24h_window_cutoff_mismatch.png" alt="Card 09 24h window cutoff mismatch"><div class="mini-card-body"><strong>09 · Coarse 24h Window Cutoff</strong>7 open cases (calendar day vs. rolling 24h)</div></div>
+        <div class="mini-card" data-cat="clinical"><img src="reports/blog_images/10_omitted_baseline_hba1c_order.png" alt="Card 10 Omitted baseline HbA1c order"><div class="mini-card-body"><strong>10 · Omitted Baseline HbA1c Order</strong>57 open + 10 Neon (no prior lab edge case)</div></div>
+        <div class="mini-card" data-cat="clinical"><img src="reports/blog_images/11_unwarranted_post_order.png" alt="Card 11 Unwarranted POST order"><div class="mini-card-body"><strong>11 · Unwarranted Duplicate Order</strong>7 open cases (on-prem models only)</div></div>
+        <div class="mini-card" data-cat="clinical"><img src="reports/blog_images/12_turn_limit_sequential_pagination.png" alt="Card 12 Turn limit sequential pagination"><div class="mini-card-body"><strong>12 · 8-Round Turn-Limit Exhaustion</strong>13 open cases paginating 20 rows/turn</div></div>
+        <div class="mini-card" data-cat="clinical"><img src="reports/blog_images/13_age_calculation_off_by_one.png" alt="Card 13 Age calculation off by one"><div class="mini-card-body"><strong>13 · Off-by-One Birthday Math</strong>2 cases total (0.5% — fixed w/ Gemma Think)</div></div>
+      </div>
+
+      <h2 id="closed-anchor">8. Closed Frontier Anchor Deep Dive (<code>gemini-4-neon</code>)</h2>
+      <p>
+        Running a live closed frontier anchor on the exact same verbatim harness removes all guesswork about whether open-weights models are merely competing in a soft field. <code>gemini-4-neon</code> achieved <strong>30/30 (100%)</strong> on five categories (<code>task1</code>, <code>task2</code>, <code>task3</code>, <code>task4</code>, <code>task6</code>) and recorded <strong>zero</strong> chart-retrieval mistakes, <strong>zero</strong> pagination turn-limit hits, <strong>zero</strong> <code>Patient/</code> prefix omissions, and <strong>zero</strong> arithmetic errors across all 300 tasks.
+      </p>
+      <p>
+        Every single one of its <strong>97 strict misses</strong> reduces to four clean buckets: <strong>65</strong> unit strings in <code>FINISH([...])</code> (e.g., <code>["87.0 mg/dL"]</code> on <code>task7</code>/<code>task9</code>/<code>task5</code>), <strong>19</strong> standards-compliant HL7 FHIR R4 <code>ServiceRequest.note[]</code> arrays on <code>task8</code>, <strong>10</strong> missing-HbA1c omissions on <code>task10</code> (while going 17/17 on every case with a prior HbA1c), and <strong>3</strong> upstream <code>route{}</code> spec bugs. In short, the closed frontier anchor confirms the exact same RQ3 lesson: <strong>89.7% (87/97)</strong> of its strict misses are formatting/spec discrepancies, and its only real clinical gap is the same underspecified <code>task10</code> prompt edge case.
+      </p>
+
+      <h2 id="onprem">9. Thinking Budget Efficiency, the Gemma 4 Paradox &amp; Hospital On-Prem Viability (RQ4)</h2>
+      <p>
+        Two practical deployment questions come up in every hospital AI architecture review: <em>Does spending more reasoning tokens reliably improve EHR accuracy?</em> and <em>How small can you go on active parameters for single-GPU on-premises hosting?</em>
+      </p>
+
+      <figure>
+        <img src="reports/figures/06_latency_reasoning_and_gemma_ablation.png" alt="Two-panel chart showing reasoning tokens vs speed and clinical accuracy, plus Gemma 4 Off vs Thinking ON dumbbell chart">
+        <figcaption>
+          <strong>Figure 9 — Token Efficiency &amp; the Gemma 4 Thinking Paradox.</strong>
+          Panel A shows that more reasoning tokens do not monotonically yield better EHR outcomes: <code>GLM-5.3</code> hits 88.0% with just 133 reasoning tokens/task (3.0s/task) and <code>Kimi K3.1 Pro</code> hits 95.7% with 424 tokens/task (6.0s/task). Panel B reveals why <code>Gemma 4 26B</code>'s strict score barely moved when Vertex thinking was turned on (47.0% → 47.7%, McNemar <code>p = 0.875</code>): thinking dramatically fixed 24-hour glucose date queries (+37 pp on <code>t6</code>) and birthday math (+7 pp on <code>t2</code>), yet simultaneously doubled JSON-array <code>POST</code> wrapping (18 → 47), cratering <code>t3</code> vitals <code>POST</code> by −27 pp at 5.2× higher latency.
+        </figcaption>
+      </figure>
+
+      <figure>
+        <img src="reports/figures/07_active_params_onprem_viability.png" alt="Active parameters vs clinical accuracy showing the single-GPU hospital on-premises tier">
+        <figcaption>
+          <strong>Figure 10 — RQ4 On-Premises Viability: Active Parameters vs. Clinical Accuracy.</strong>
+          Sparse MoE architectures dramatically shift the hospital deployment curve. <code>Qwen4 35B A3B</code> (3B active parameters, fits comfortably on a single GPU) reaches <strong>82.7%</strong> clinical accuracy for $0.13 and 2.5s/task—beating <code>Mistral 5 Flash</code> (24B active) and <code>Gemma 4 26B</code> (4B active). One tier up, <code>Inkling 2 Small</code> (18B active) hits <strong>94.7%</strong>, matching ~3T-parameter frontier systems.
+        </figcaption>
+      </figure>
+
+      <h2 id="literature">10. Situating Our Findings in the 2026 Literature</h2>
+      <p>
+        Our independent forensic findings align closely with three major 2026 clinical-agent auditing threads (reviewed in full in <a href="docs/medagentbench-literature-versions-and-tool-use.md">docs/medagentbench-literature-versions-and-tool-use.md</a>):
+      </p>
+      <ul>
+        <li><strong>Strict vs. Format-Adjusted Audits (MedicalSphere.ai, 2026):</strong> Independent audits of GPT-5.2 (77.7% strict vs. 95.0% adjusted), GPT-5.4 (80.7% vs. 92.3%), and Claude 4.6 (~60%–61% format-only failures) replicate the exact ~15–28 pp serialization gap we measured on open weights and <code>gemini-4-neon</code>.</li>
+        <li><strong>MedAgentBench v1 → v2 → MAB-v3 (Centific Research Lab, ICML 2026 / <code>arXiv:2607.01470</code>):</strong> Centific's audit independently flagged the same undocumented v1 formatting rules and <code>task5</code>/<code>task9</code> <code>route</code> contradiction, showed that MedAgentBench v2 suffered from a 41.7% "do-nothing" ceiling, and demonstrated on rebalanced 508-task MAB-v3 that pure RL (GRPO) lags SFT by 15.9 pp unless exact clinical/FHIR schemas are distilled first.</li>
+        <li><strong>Action-Level Instability &amp; Fault Injection (<code>arXiv:2609.13582</code> &amp; <code>arXiv:2611.33012</code>):</strong> Recent late-2026 papers warn that single-run pass/fail scores can mask order variance across repeated runs and skipped lab checks—motivating multi-run <code>pass^k</code> stability checks and EHR-grounded verification in our upcoming phases.</li>
+      </ul>
+
+      <h2 id="engineering">11. Practical Engineering Takeaways &amp; Next Study Phases</h2>
+      <div class="callout emerald">
+        <div class="callout-title">Two Thin Middleware Layers Fix 80.2% of Substantive Open-Model Failures</div>
+        <ul>
+          <li><strong>Auto-paginating, terminology-mapped FHIR read tool (addresses 43.9% of real fails):</strong> Automatically traverse <code>Bundle.link[next]</code> (or default <code>_count=5000</code>), accept standard LOINC codes alongside local hospital mnemonics (<code>K</code>, <code>MG</code>, <code>GLU</code>, <code>A1C</code>), and expose structured <code>start_time</code>/<code>end_time</code> parameters instead of raw URL query strings.</li>
+          <li><strong>Schema-validated FHIR write tool (addresses 36.3% of real fails):</strong> Accept typed native tool arguments, auto-normalize <code>patient_id</code> into <code>Patient/&lt;id&gt;</code>, enforce single-object JSON payloads, and serialize HL7 FHIR R4 structures deterministically.</li>
+        </ul>
+      </div>
+
+      <p>
+        Just as importantly, our audit explains why <strong>MedAgentBench alone is no longer sufficient</strong> to differentiate top late-2026 models: once EHR plumbing is handled, frontier open models already reach 94.7%–95.7% because dosing rules are explicitly stated in short 8-turn prompts. Our next two phases in <a href="https://github.com/ravigarg27/healthcare_ai_eval">this repository</a> directly target the remaining blind spots:
+      </p>
+      <ol>
+        <li><strong>Phase 2B — <code>HealthBench Professional</code> (525 cases):</strong> Open-ended, physician-authored rubric evaluation to test unprompted clinical reasoning, triage judgment, and safety communication.</li>
+        <li><strong>Phase 2C — <code>PhysicianBench</code> (100 long-horizon tasks, 670 checkpoints, DUA-restricted):</strong> Native tool-calling multi-step EHR workflows (up to 200 turns) to stress-test longitudinal clinical planning under verified Zero Data Retention.</li>
+      </ol>
+    </article>
+  </main>
+
+  <footer>
+    <div class="footer-inner">
+      <div>
+        <strong>Open-Weights Healthcare AI Evaluation</strong> · Independent research study by Ravi Garg (December 2026).
+      </div>
+      <div>
+        <a href="https://github.com/ravigarg27/healthcare_ai_eval">GitHub Repository</a> ·
+        <a href="reports/medagentbench_rq3_error_analysis.md">RQ3 Report</a> ·
+        <a href="audits/medagentbench_failure_audit.csv">Audit CSV</a>
+      </div>
+    </div>
+  </footer>
+
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Full-screen figure preview">
+    <img id="lightboxImg" src="" alt="">
+    <div class="lightbox-hint">Click anywhere or press Esc to close</div>
+  </div>
+
+  <script>
+    (function () {
+      const lb = document.getElementById("lightbox");
+      const lbImg = document.getElementById("lightboxImg");
+      document.querySelectorAll("figure img, .mini-card img").forEach((img) => {
+        img.addEventListener("click", () => {
+          lbImg.src = img.src;
+          lbImg.alt = img.alt;
+          lb.classList.add("open");
+        });
+      });
+      const close = () => lb.classList.remove("open");
+      lb.addEventListener("click", close);
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") close();
+      });
+
+      const buttons = document.querySelectorAll(".filter-btn");
+      const cards = document.querySelectorAll(".mini-card");
+      buttons.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          buttons.forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          const f = btn.dataset.filter;
+          cards.forEach((c) => {
+            c.classList.toggle("hidden", f !== "all" && c.dataset.cat !== f);
+          });
+        });
+      });
+    })();
+  </script>
+</body>
+</html>
