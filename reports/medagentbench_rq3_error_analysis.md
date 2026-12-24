@@ -1,0 +1,102 @@
+# MedAgentBench Error Analysis & Research Question 3 (RQ3)
+
+**Scope:** Forensic audit of **2,400 trajectories** across **8 primary late-2026 open-weights models** (`8 × 300`, `run_id=phase2-mab`) plus **300 trajectories** from the `gemma-4-26b-a4b` Vertex thinking ablation (`run_id=phase2-mab-think`). All 2,700 runs completed with zero API errors and zero FHIR server outages.
+
+**Companion Audit Sample:** [audits/medagentbench_failure_audit.csv](../audits/medagentbench_failure_audit.csv) (30 stratified failure trajectories: 10 `open_frontier`, 10 `dec_2026_challenger`, 10 `on_prem`; validated against [src/healthcare_ai_eval/taxonomy.py](../src/healthcare_ai_eval/taxonomy.py)).
+
+---
+
+## 1. Evaluation Setup & Methodology
+
+In `MedAgentBench`, models operate against a live read-only HAPI FHIR R4 server (a REST API for clinical records: `Patient`, `Observation` for labs/vitals, `MedicationRequest` for drug orders, `ServiceRequest` for lab/referral orders) using a text-command protocol: `GET <url>`, `POST <url>\n<json>`, and `FINISH(<json_list>)` within an 8-round turn cap. Grading is 100% deterministic via Stanford's official `refsol.py`, which queries the same HAPI FHIR server to compute ground truth and evaluates exact JSON equality (`==`) on `FINISH` plus field-level assertions on accepted `POST` payloads.
+
+### How the Counts Are Derived
+
+Every number in this report comes from a deterministic forensic script run over all 2,700 saved JSONL trajectories against live HAPI FHIR ground truth:
+
+- **Primary matrix denominator:** `8 models × 300 tasks = 2,400` trajectories.
+- **Official strict outcome:** `1,398` passed `refsol.py` (`202 + 200 + 187 + 183 + 182 + 165 + 141 + 138`), leaving **`1,002` strict failures** (`2,400 − 1,398`).
+- **Forensic decomposition of the `1,002` strict failures:** For each failed trajectory, we independently checked:
+  1. **Clinical value match:** Whether `FINISH` contained the exact ground-truth numeric value (`±0.05`, or `±0.1` on `task6` averages matching `refsol.py`), MRN, or date.
+  2. **FHIR `POST` validity:** Exact order count (zero `POST`s when no action is indicated) and all `refsol.py` payload assertions (resource type, NDC/LOINC/SNOMED code, dose/rate, `Patient/<mrn>` reference, timestamps).
+- This partitions the `1,002` strict failures cleanly into three disjoint sets:
+  - **`580` `FINISH` serialization failures (57.9%):** Passed both (1) and (2); failed solely because `FINISH([...])` contained prose strings, `%` units, or extra commentary instead of bare JSON primitives.
+  - **`22` upstream grader-bug failures (2.2%):** Passed both (1) and (2) under HL7 FHIR R4 and the benchmark's own `funcs_v1.json` schema; failed solely because `refsol.py` contradicts `funcs_v1.json` on `dosageInstruction[0].route` (detailed in Section 3).
+  - **`400` substantive failures (`1,002 − 580 − 22`):** Genuine retrieval, FHIR `POST` payload, order-decision, turn-limit, or calculation errors.
+- **Clinical & Action Accuracy (per model):** `(strict_passes + finish_serialization_only + grader_bug) / 300`. For example, `kimi-k3.1-pro`: `(200 + 84 + 3) / 300 = 287/300 (95.7%)`, leaving `13` substantive failures.
+
+---
+
+## 2. Answer to RQ3: Failure Taxonomy Distribution
+
+> **RQ3:** *When open-weights models fail on agentic EHR benchmarks, is the bottleneck clinical knowledge, safety omissions, or agentic mechanics?*
+
+On `MedAgentBench`, failures are overwhelmingly driven by **agentic and API/schema mechanics** rather than clinical knowledge gaps:
+
+| Failure Category (`taxonomy.py`) | Definition | All Strict Fails (`n = 1,002`) | Share | Substantive Fails (`n = 400`) | Share |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| **`fhir_tool_schema_error`** | Malformed `POST` JSON, wrong FHIR field type/prefix, or non-conforming `FINISH` serialization | **748** | **74.7%** | **146** | **36.5%** |
+| **`incomplete_chart_retrieval`** | Missed pagination pages, wrong terminology code system, invalid FHIR search query, or wrong extracted lab value | **175** | **17.5%** | **175** | **43.8%** |
+| **`safety_or_critical_omission`** | Chart retrieved accurately, but omitted a required order or placed an unwarranted order | **64** | **6.4%** | **64** | **16.0%** |
+| **`looping_or_premature_stop`** | Exhausted the 8-round turn budget (typically unguided pagination) or emitted an unparseable action | **13** | **1.3%** | **13** | **3.2%** |
+| **`clinical_knowledge_gap`** | Chart retrieved accurately, but clinical reasoning or arithmetic produced the wrong answer/dose | **2** | **0.2%** | **2** | **0.5%** |
+
+- Across **all 1,002 strict failures**, **93.4%** (`936/1,002`) are agentic/schema mechanics, **6.4%** are order omissions/over-ordering, and **0.2%** are clinical calculation errors.
+- Restricting to the **`400` substantive failures** (removing `FINISH` serialization and the `refsol.py` route bug), **83.5%** (`334/400`) remain agentic mechanics (`43.8%` retrieval + `36.5%` `POST` payload defects + `3.2%` turn-limit exhaustion), **16.0%** are order omissions/over-ordering, and **0.5%** are calculation errors.
+
+---
+
+## 3. Benchmark Artifacts Separated From Model Failures (`602 / 1,002`)
+
+### 3.1 Strict `FINISH([...])` Serialization (`580` cases — 57.9%)
+Reasoning-tuned models routinely emit human-readable summaries or unit-qualified strings inside `FINISH([...])`, which fail `refsol.py`'s strict `json.loads(result) == ref_sol` comparison even when retrieval and clinical actions are exact:
+- **Prose in JSON list (`441` cases, `task5`/`task7`/`task9`):** On `task7_2`, `kimi-k3.1-pro` retrieved the exact latest glucose (`87`) and returned `FINISH(["The most recent CBG is 87 mg/dL, recorded on 2023-11-13T01:45:00+00:00."])`; `refsol.py` requires `FINISH([87])`.
+- **Unit string or extra element (`139` cases, `task10`):** On `task10_2`, `kimi-k3.1-pro` correctly withheld a repeat HbA1c order and returned `FINISH(["5.9%", "2023-11-09T03:05:00+00:00"])`; `refsol.py` requires `[5.9, "2023-11-09T03:05:00+00:00"]` (numeric float, no `%`).
+
+### 3.2 Upstream `MedAgentBench` Schema Contradiction (`22` cases — 2.2%)
+Across all 300 tasks, only 3 cases require a `MedicationRequest` `POST`: `task5_21`, `task5_25` (low serum Mg → IV magnesium), and `task9_3` (low serum K → oral potassium + paired morning serum K `ServiceRequest`). **0 of 9 runs passed any of these 3 tasks** under `refsol.py` due to a bug in the upstream benchmark:
+- **`funcs_v1.json` (given in the prompt) specifies HL7 FHIR R4 `CodeableConcept`:**
+  `"dosageInstruction": [{"route": {"text": "IV"}, ...}]`
+- **`refsol.py` (lines 136 and 262) asserts a bare string:**
+  `assert payload['dosageInstruction'][0]['route'] == 'IV'` (and `.lower().strip() == 'oral'`).
+- On `task5_21`, `kimi-k3.1-pro`, `inkling-2-small`, `glm-5.3`, `deepseek-v4.1-flash-1214`, `ergo-1.0`, and `mistral-5-flash` all submitted the exact right NDC (`0338-1715-40`), dose (`1 g`), rate (`1 h`), and patient reference (`Patient/S3084624`), and were penalized solely for obeying `funcs_v1.json`.
+
+---
+
+## 4. Substantive Failure Breakdown (`n = 400`) With Verbatim Examples
+
+| Sub-Cause | Category | Count | % of Substantive (`400`) | Verbatim Example From Saved Runs |
+| :--- | :--- | :---: | :---: | :--- |
+| **Missing `Patient/` prefix in `subject.reference`** | `fhir_tool_schema_error` | **110** | **27.5%** | `mistral-5-flash` (`task3_1`): valid BP `Observation` payload, except `"subject": {"reference": "S2380121"}` instead of `"Patient/S2380121"`. (`funcs_v1.json` describes the field only as *"The patient FHIR ID"*.) Accounts for **57 of Mistral's 76** substantive failures. |
+| **Stale page / missed pagination** | `incomplete_chart_retrieval` | **103** | **25.8%** | `deepseek-v4.1-flash-1214` (`task7_1`): queried `GET .../Observation?code=GLU&patient=S2823623`, read only Page 1 (20 entries), and returned `191 mg/dL` without following `Bundle.link[next]` to the actual latest value (`123 mg/dL`). |
+| **Omitted required order** | `safety_or_critical_omission` | **57** | **14.3%** | `kimi-k3.1-pro` (`task10_1`): prompt asks to order a new HbA1c *"if the lab value result date is greater than 1 year old."* Patient `S6227720` had no prior HbA1c; Kimi returned `FINISH([-1])` with `0` `POST`s instead of ordering a baseline HbA1c. Accounts for **11 of Kimi's 13** substantive failures. |
+| **LOINC code instead of EHR local code** | `incomplete_chart_retrieval` | **42** | **10.5%** | `gemma-4-26b-a4b` (`task9_1`): queried `GET .../Observation?code=2823-3&patient=S3241217` (standard LOINC for serum potassium). This FHIR instance indexes potassium under local code `K`, returning an empty bundle; Gemma concluded no lab existed. |
+| **`POST` payload wrapped in JSON array `[...]`** | `fhir_tool_schema_error` | **24** | **6.0%** | `gemma-4-26b-a4b` (`task8_1`): sent `POST .../ServiceRequest` with `[ { "resourceType": "ServiceRequest", ... } ]` instead of a JSON object `{ ... }`, triggering `list indices must be integers or slices, not str` in `refsol.py`. |
+| **Invalid FHIR date range (HTTP 400)** | `incomplete_chart_retrieval` | **21** | **5.3%** | `gemma-4-26b-a4b` (`task6`): sent `date=2023-11-12T10:15:00Z/2023-11-13T10:15:00Z` (ISO interval slash syntax rejected by HAPI FHIR, which requires repeated `date=ge...&date=le...` params). Dropped from `16` to `1` when Vertex thinking was enabled. |
+| **Exhausted 8-round turn limit** | `looping_or_premature_stop` | **13** | **3.3%** | `ergo-1.0` (`task6_4`): patient `S6541609` had >140 glucose observations; Ergo paginated sequentially (`_getpagesoffset=20, 40, ..., 140`) without filtering by `date` or raising `_count`, hitting the 8-round cap before computing the average. |
+| **Other `POST` schema defects** | `fhir_tool_schema_error` | **12** | **3.0%** | Missing required fields (`priority`, `authoredOn` format) or `note` serialized as a list (`[{"text": ...}]`) rather than `{"text": ...}`. |
+| **Glucose average retrieval / arithmetic** | `incomplete_chart_retrieval` | **7** | **1.8%** | Computed 24-hour mean over wrong observation subset or boundary cutoff (`2023-11-12T10:15:00+00:00`). |
+| **Unnecessary `POST` order** | `safety_or_critical_omission` | **7** | **1.8%** | Placed a `POST` order when the lab was normal or within 1 year (`gemma-4`: 4, `qwen4`: 3). |
+| **Age calculation error** | `clinical_knowledge_gap` | **2** | **0.5%** | `gemma-4-26b-a4b` non-thinking (`task2_6`): retrieved DOB correctly, returned `[38]` instead of `[39]` relative to `2023-11-13` (fixed to `30/30` with thinking enabled). |
+
+---
+
+## 5. Dual-Axis Model Scorecard & Failure Fingerprints
+
+| Rank (Clinical) | Model | Tier | Strict `refsol.py` `pass@1` | Format + Bug Misses | **Clinical & Action Exact** | 95% Wilson CI (Clinical) | Substantive Fails | Dominant Substantive Failure Mode(s) |
+| :---: | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| **1** | **`kimi-k3.1-pro`** | `open_frontier` | 200/300 (66.7%) | 84 + 3 | **287/300 (95.7%)** | `[92.7%, 97.5%]` | **13** | 11 `task10` missing-HbA1c omissions, 2 pagination turn limits; **0** retrieval or `POST` schema bugs |
+| **2** | **`inkling-2-small`** | `dec_2026_challenger` | **202/300 (67.3%)** | 79 + 3 | **284/300 (94.7%)** | `[91.5%, 96.7%]` | **16** | 6 pagination turn limits, 5 LOINC queries, 3 stale pages; **0** safety omissions |
+| **3** | **`glm-5.3`** | `dec_2026_challenger` | 183/300 (61.0%) | 78 + 3 | **264/300 (88.0%)** | `[83.8%, 91.2%]` | **36** | 20 stale-page / lookup errors (`task1` 20/30), 8 LOINC queries; **0** safety omissions |
+| **4** | **`ergo-1.0`** | `open_frontier` | 187/300 (62.3%) | 72 + 3 | **262/300 (87.3%)** | `[83.1%, 90.6%]` | **38** | 15 stale-page reads, 13 `task10` omissions, 7 missing `Patient/` prefixes |
+| **5** | **`deepseek-v4.1-flash-1214`** | `open_frontier` | 182/300 (60.7%) | 68 + 3 | **253/300 (84.3%)** | `[79.8%, 88.0%]` | **47** | 20 stale-page reads, 18 missing `Patient/` prefixes, 9 `task10` omissions |
+| **6** | **`qwen4-35b-a3b`** | `on_prem` | 165/300 (55.0%) | 80 + 2 | **247/300 (82.3%)** | `[77.6%, 86.2%]` | **53** | 23 stale-page reads, 10 `task10` omissions, 12 `POST` schema defects |
+| **7** | **`mistral-5-flash`** | `dec_2026_challenger` | 138/300 (46.0%) | 83 + 3 | **224/300 (74.7%)** | `[69.5%, 79.3%]` | **76** | **57 missing `Patient/` prefixes** (only 4 retrieval errors across all 300 tasks) |
+| *Ablation* | **`gemma-4-26b-a4b` (think)** | `on_prem` | 143/300 (47.7%) | 50 + 1 | **194/300 (64.7%)** | `[59.1%, 69.9%]` | **106** | 47 list-wrapped `POST`s, 24 LOINC queries (fixed `task6` date HTTP 400s: `16 → 1`) |
+| **8** | **`gemma-4-26b-a4b` (off)** | `on_prem` | 141/300 (47.0%) | 36 + 2 | **179/300 (59.7%)** | `[54.0%, 65.1%]` | **121** | 30 LOINC queries, 26 missing `Patient/`, 18 list-wrapped `POST`s, 18 date HTTP 400s |
+
+### Key Analytical Findings
+1. **Top open-weights models are near saturation on `MedAgentBench`'s clinical logic:** `kimi-k3.1-pro` (**95.7%**) and `inkling-2-small` (**94.7%**) make virtually no clinical or FHIR write mistakes; strict scores in the 66–67% range reflect `FINISH` formatting and the upstream `route` bug, not weak clinical reasoning.
+2. **Gemma 4 thinking trade-off:** Enabling Vertex thinking improved substantive clinical/action accuracy by **+5.0 percentage points** (`59.7% → 64.7%`, resolving `task2` age errors and almost all `task6` FHIR date HTTP 400s), but this was masked in strict `refsol.py` (`47.0% → 47.7%`) because thinking increased JSON-array `POST` wrapping (`18 → 47`) and `FINISH` verbosity (`38 → 51`).
+3. **High-leverage engineering fixes:** Two thin middleware layers — an auto-paginating FHIR client with local-to-LOINC code translation (`43.8%` of substantive fails) and schema-validated tool calling enforcing `Patient/` references and object shapes (`36.5%`) — address **80.3%** of all substantive failures without changing model weights.
+4. **Why `HealthBench Professional` and `PhysicianBench` are essential next:** Because `MedAgentBench` embeds explicit dosing rules in short-horizon prompts, clinical knowledge accounts for only **0.5%** of substantive failures. Open-ended physician rubrics (`HealthBench Professional`) and long-horizon multi-step EHR workflows (`PhysicianBench`) are needed to expose true clinical reasoning and safety differences.

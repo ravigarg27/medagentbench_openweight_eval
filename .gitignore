@@ -38,6 +38,7 @@ traces/
 # Generated reports & OS/editor noise
 reports/*
 !reports/.gitkeep
+!reports/*.md
 .DS_Store
 .vscode/
 .idea/
