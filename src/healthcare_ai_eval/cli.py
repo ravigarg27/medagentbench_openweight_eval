@@ -344,6 +344,9 @@ def _run_medagentbench(
         return 1
 
     budget_guard = _build_budget_guard(args, model_cfg)
+    stream = bool(getattr(args, "stream", False))
+    idle_timeout = float(getattr(args, "idle_timeout", 45.0))
+    adaptive_rl = not bool(getattr(args, "no_adaptive_rate_limit", False))
     runner = MedAgentBenchRunner(
         runs_dir=root / "runs",
         data_path=data_path,
@@ -352,6 +355,8 @@ def _run_medagentbench(
         model_config=model_cfg,
         trace_sink=trace_sink,
         budget_guard=budget_guard,
+        stream=stream,
+        idle_timeout=idle_timeout,
     )
     task_ids = runner.load_tasks(limit=limit, stratified=stratified)
     try:
@@ -363,6 +368,7 @@ def _run_medagentbench(
             zdr_verified=bool(model_cfg.get("zdr_verified", False)),
             resume=resume,
             workers=workers,
+            adaptive_rate_limit=adaptive_rl,
         )
     finally:
         runner.close()
@@ -407,9 +413,18 @@ def _run_healthbench(
         model_cfg=model_cfg,
     )
     workers = getattr(args, "workers", 1)
+    stream = bool(getattr(args, "stream", False))
+    idle_timeout = float(getattr(args, "idle_timeout", 45.0))
+    adaptive_rl = not bool(getattr(args, "no_adaptive_rate_limit", False))
+    mode_str = (
+        f"async{'+AIMD' if adaptive_rl else ''}"
+        if (workers > 1 or stream)
+        else "sync"
+    )
+    stream_str = f" | stream(idle={idle_timeout:.0f}s)" if stream else ""
     print(
         f"  Tasks loaded:  {len(rows)} ({total_rubrics} total rubric items) "
-        f"| workers={workers}"
+        f"| workers={workers} ({mode_str}{stream_str})"
     )
     trace_sink = _build_langfuse_sink(
         args, dua_restricted=False, flush_each=(workers == 1)
@@ -441,6 +456,8 @@ def _run_healthbench(
         model_config=model_cfg,
         trace_sink=trace_sink,
         budget_guard=budget_guard,
+        stream=stream,
+        idle_timeout=idle_timeout,
     )
     task_ids = runner.load_tasks(limit=limit)
     try:
@@ -452,6 +469,7 @@ def _run_healthbench(
             zdr_verified=bool(model_cfg.get("zdr_verified", False)),
             resume=resume,
             workers=workers,
+            adaptive_rate_limit=adaptive_rl,
         )
     finally:
         runner.close()
@@ -795,6 +813,7 @@ def _grade_healthbench(args: argparse.Namespace, *, root: Path) -> int:
             output_path=output_path,
             workers=args.workers,
             resume=not args.no_resume,
+            adaptive_rate_limit=not getattr(args, "no_adaptive_rate_limit", False),
         )
 
     summary = summarize_healthbench_grades(raw_trajectories, results)
@@ -1023,6 +1042,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="Proactively pause Vercel runs when 5h Token Pass window spend reaches this USD cap.",
     )
     smoke_parser.add_argument(
+        "--stream",
+        action="store_true",
+        help="Stream completions with per-chunk idle timeout instead of blocking per full call.",
+    )
+    smoke_parser.add_argument(
+        "--idle-timeout",
+        type=float,
+        default=45.0,
+        help="Per-chunk idle timeout in seconds when --stream is enabled (default: 45).",
+    )
+    smoke_parser.add_argument(
+        "--no-adaptive-rate-limit",
+        action="store_true",
+        help="Disable AIMD adaptive concurrency throttling on HTTP 429 bursts.",
+    )
+    smoke_parser.add_argument(
         "--reasoning-effort",
         default=None,
         choices=["low", "medium", "high", "none"],
@@ -1080,6 +1115,22 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=None,
         help="Proactively pause Vercel runs when 5h Token Pass window spend reaches this USD cap.",
+    )
+    run_parser.add_argument(
+        "--stream",
+        action="store_true",
+        help="Stream completions with per-chunk idle timeout instead of blocking per full call.",
+    )
+    run_parser.add_argument(
+        "--idle-timeout",
+        type=float,
+        default=45.0,
+        help="Per-chunk idle timeout in seconds when --stream is enabled (default: 45).",
+    )
+    run_parser.add_argument(
+        "--no-adaptive-rate-limit",
+        action="store_true",
+        help="Disable AIMD adaptive concurrency throttling on HTTP 429 bursts.",
     )
     run_parser.add_argument(
         "--reasoning-effort",
@@ -1207,6 +1258,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-resume",
         action="store_true",
         help="Re-grade all tasks instead of resuming existing *.grades.jsonl.",
+    )
+    grade_parser.add_argument(
+        "--no-adaptive-rate-limit",
+        action="store_true",
+        help="Disable AIMD adaptive concurrency throttling during sync HealthBench grading.",
     )
 
     sub.add_parser("audit", help="Phase 4: summarize failure taxonomy audit CSV (stub).")

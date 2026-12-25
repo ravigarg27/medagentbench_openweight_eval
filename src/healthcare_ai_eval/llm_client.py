@@ -2,24 +2,31 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import email.utils
 import os
 import random
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 ChatResult = dict[str, Any]
 ChatFn = Callable[[list[dict[str, str]], dict[str, Any]], ChatResult]
+AsyncChatFn = Callable[[list[dict[str, str]], dict[str, Any]], Awaitable[ChatResult]]
 RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
 
 
 class EmptyLengthLimitError(ValueError):
     """Non-retryable error raised when a model hits max_output_tokens with empty visible content."""
+
+
+class StreamIdleTimeoutError(TimeoutError):
+    """Raised when a streaming response stops emitting chunks for longer than `idle_timeout`."""
 
 
 class BudgetLimitExceededError(RuntimeError):
@@ -381,6 +388,161 @@ class VercelBudgetGuard:
                 )
 
 
+class AdaptiveRateLimiter:
+    """Async AIMD (Additive Increase, Multiplicative Decrease) concurrency limiter.
+
+    Starts up to `max_concurrency` in-flight requests, halves concurrency + sets a shared
+    cooldown on HTTP 429 bursts (at most once per second so simultaneous 429s from the same
+    wave don't collapse the cap prematurely), and additively ramps back up by +1 after every
+    `increase_every` consecutive successes.
+    """
+
+    def __init__(
+        self,
+        max_concurrency: int,
+        *,
+        initial_concurrency: int | None = None,
+        min_concurrency: int = 1,
+        increase_every: int = 8,
+        decrease_factor: float = 0.5,
+        default_cooldown_seconds: float = 5.0,
+    ) -> None:
+        if max_concurrency < 1:
+            raise ValueError(f"max_concurrency must be >= 1, got {max_concurrency}")
+        if min_concurrency < 1 or min_concurrency > max_concurrency:
+            raise ValueError(
+                f"min_concurrency must be in [1, {max_concurrency}], got {min_concurrency}"
+            )
+        if increase_every < 1:
+            raise ValueError(f"increase_every must be >= 1, got {increase_every}")
+        if not (0.0 < decrease_factor < 1.0):
+            raise ValueError(
+                f"decrease_factor must be in (0, 1), got {decrease_factor}"
+            )
+        self.max_concurrency = max_concurrency
+        self.min_concurrency = min_concurrency
+        self.increase_every = increase_every
+        self.decrease_factor = decrease_factor
+        self.default_cooldown_seconds = default_cooldown_seconds
+        init = max_concurrency if initial_concurrency is None else initial_concurrency
+        self._current_limit = max(min_concurrency, min(max_concurrency, init))
+        self._in_flight = 0
+        self._consecutive_successes = 0
+        self._rate_limit_hits = 0
+        self._total_requests = 0
+        self._cooldown_until = 0.0
+        self._last_decrease_at = -1e9
+        self._cond: asyncio.Condition | None = None
+        self._cond_loop: asyncio.AbstractEventLoop | None = None
+
+    def _get_condition(self) -> asyncio.Condition:
+        loop = asyncio.get_running_loop()
+        if self._cond is None or self._cond_loop is not loop:
+            self._cond = asyncio.Condition()
+            self._cond_loop = loop
+        return self._cond
+
+    @property
+    def current_limit(self) -> int:
+        return self._current_limit
+
+    @property
+    def stats(self) -> dict[str, int]:
+        return {
+            "current_limit": self._current_limit,
+            "max_concurrency": self.max_concurrency,
+            "in_flight": self._in_flight,
+            "rate_limit_hits": self._rate_limit_hits,
+            "total_requests": self._total_requests,
+        }
+
+    @asynccontextmanager
+    async def acquire(self) -> AsyncIterator[None]:
+        cond = self._get_condition()
+        while True:
+            sleep_for = 0.0
+            async with cond:
+                now = time.monotonic()
+                if now < self._cooldown_until:
+                    sleep_for = self._cooldown_until - now
+                elif self._in_flight < self._current_limit:
+                    self._in_flight += 1
+                    self._total_requests += 1
+                    break
+                else:
+                    await cond.wait()
+                    continue
+            if sleep_for > 0:
+                await asyncio.sleep(sleep_for)
+        try:
+            yield
+        finally:
+            async with cond:
+                self._in_flight = max(0, self._in_flight - 1)
+                cond.notify_all()
+
+    async def on_success(self) -> None:
+        cond = self._get_condition()
+        async with cond:
+            self._consecutive_successes += 1
+            if (
+                self._consecutive_successes >= self.increase_every
+                and self._current_limit < self.max_concurrency
+            ):
+                self._current_limit += 1
+                self._consecutive_successes = 0
+                cond.notify_all()
+
+    async def on_rate_limit(self, retry_after: float | None = None) -> None:
+        cond = self._get_condition()
+        async with cond:
+            now = time.monotonic()
+            self._consecutive_successes = 0
+            self._rate_limit_hits += 1
+            if now - self._last_decrease_at >= 1.0:
+                reduced = int(self._current_limit * self.decrease_factor)
+                self._current_limit = max(self.min_concurrency, reduced)
+                self._last_decrease_at = now
+            cooldown = (
+                retry_after
+                if retry_after is not None
+                else self.default_cooldown_seconds
+            )
+            if cooldown > 0:
+                self._cooldown_until = max(self._cooldown_until, now + cooldown)
+            cond.notify_all()
+
+
+def _build_chat_kwargs(
+    model_config: Mapping[str, Any],
+    default_max_output_tokens: int,
+    messages: list[dict[str, str]],
+    request_meta: dict[str, Any],
+) -> dict[str, Any]:
+    """Build standard OpenAI chat-completions request kwargs."""
+    decoding = model_config.get("decoding") or {}
+    kwargs: dict[str, Any] = {
+        "model": request_meta["wire_model"],
+        "messages": messages,
+    }
+    if "max_output_tokens" in decoding:
+        max_out = decoding["max_output_tokens"]
+    else:
+        max_out = default_max_output_tokens
+    if max_out is not None:
+        kwargs["max_completion_tokens"] = int(max_out)
+    temperature = decoding.get("temperature")
+    if temperature is not None:
+        kwargs["temperature"] = temperature
+    reasoning_effort = request_meta.get("reasoning_effort")
+    if reasoning_effort:
+        kwargs["reasoning_effort"] = reasoning_effort
+    extra_body = request_meta.get("extra_body")
+    if extra_body:
+        kwargs["extra_body"] = extra_body
+    return kwargs
+
+
 class OpenAICompatChatClient:
     """Thread-safe OpenAI-compatible chat client with retries, timeouts & reasoning parsing."""
 
@@ -445,26 +607,9 @@ class OpenAICompatChatClient:
         import openai
 
         client = self.get_client()
-        decoding = self.model_config.get("decoding") or {}
-        kwargs: dict[str, Any] = {
-            "model": request_meta["wire_model"],
-            "messages": messages,
-        }
-        if "max_output_tokens" in decoding:
-            max_out = decoding["max_output_tokens"]
-        else:
-            max_out = self.default_max_output_tokens
-        if max_out is not None:
-            kwargs["max_completion_tokens"] = int(max_out)
-        temperature = decoding.get("temperature")
-        if temperature is not None:
-            kwargs["temperature"] = temperature
-        reasoning_effort = request_meta.get("reasoning_effort")
-        if reasoning_effort:
-            kwargs["reasoning_effort"] = reasoning_effort
-        extra_body = request_meta.get("extra_body")
-        if extra_body:
-            kwargs["extra_body"] = extra_body
+        kwargs = _build_chat_kwargs(
+            self.model_config, self.default_max_output_tokens, messages, request_meta
+        )
 
         response = None
         choice = None
@@ -520,6 +665,320 @@ class OpenAICompatChatClient:
                 raise
 
         assert response is not None and choice is not None and msg is not None
+        usage_info = extract_chat_usage(response)
+        out: ChatResult = {
+            "content": msg.content,
+            "reasoning_content": extract_reasoning_text(msg),
+            "input_tokens": usage_info["input_tokens"],
+            "cached_input_tokens": usage_info["cached_input_tokens"],
+            "output_tokens": usage_info["output_tokens"],
+            "reasoning_tokens": usage_info["reasoning_tokens"],
+            "latency_ms": latency_ms,
+        }
+        if "estimated_cost_usd" in usage_info:
+            out["estimated_cost_usd"] = usage_info["estimated_cost_usd"]
+        return out
+
+
+class AsyncOpenAICompatChatClient:
+    """Async OpenAI-compatible client with AIMD rate limiting and streaming idle timeouts."""
+
+    def __init__(
+        self,
+        model_config: Mapping[str, Any],
+        *,
+        max_retries: int = 3,
+        initial_backoff_seconds: float = 2.0,
+        backoff_multiplier: float = 2.0,
+        request_timeout: float = 180.0,
+        default_max_output_tokens: int = 65536,
+        stream: bool = False,
+        idle_timeout: float = 45.0,
+        first_chunk_timeout: float | None = None,
+        max_connections: int = 64,
+        rate_limiter: AdaptiveRateLimiter | None = None,
+    ) -> None:
+        self.model_config = dict(model_config)
+        self.max_retries = max_retries
+        self.initial_backoff_seconds = initial_backoff_seconds
+        self.backoff_multiplier = backoff_multiplier
+        self.request_timeout = request_timeout
+        self.default_max_output_tokens = default_max_output_tokens
+        self.stream = stream
+        self.idle_timeout = idle_timeout
+        self.first_chunk_timeout = (
+            first_chunk_timeout
+            if first_chunk_timeout is not None
+            else max(idle_timeout, 60.0)
+        )
+        self.max_connections = max_connections
+        self.rate_limiter = rate_limiter
+        self._client: Any | None = None
+        self._client_loop: asyncio.AbstractEventLoop | None = None
+        self._http_client: Any | None = None
+
+    def get_client(self) -> Any:
+        loop = asyncio.get_running_loop()
+        if self._client is not None and (
+            self._client_loop is None or self._client_loop is loop
+        ):
+            return self._client
+        import openai
+
+        api_key_env = self.model_config.get("api_key_env")
+        api_key = os.environ.get(str(api_key_env)) if api_key_env else "local-unused"
+        base_url_env = self.model_config.get("base_url_env")
+        base_url = os.environ.get(str(base_url_env)) if base_url_env else None
+        if not base_url:
+            raise OSError(f"Missing base URL for {self.model_config.get('id')!r}.")
+
+        client_kwargs: dict[str, Any] = {
+            "api_key": api_key,
+            "base_url": base_url,
+            "max_retries": 0,
+            "timeout": build_http_timeout(self.request_timeout),
+        }
+        try:
+            import httpx
+
+            self._http_client = httpx.AsyncClient(
+                timeout=build_http_timeout(self.request_timeout),
+                limits=httpx.Limits(
+                    max_connections=max(self.max_connections, 16),
+                    max_keepalive_connections=max(self.max_connections // 2, 8),
+                ),
+            )
+            client_kwargs["http_client"] = self._http_client
+        except ImportError:
+            pass
+
+        self._client = openai.AsyncOpenAI(**client_kwargs)
+        self._client_loop = loop
+        return self._client
+
+    async def aclose(self) -> None:
+        client = self._client
+        http_client = self._http_client
+        self._client = None
+        self._client_loop = None
+        self._http_client = None
+        if client is not None and hasattr(client, "close"):
+            try:
+                maybe_coro = client.close()
+                if asyncio.iscoroutine(maybe_coro):
+                    await maybe_coro
+            except Exception:
+                pass
+        if http_client is not None and hasattr(http_client, "aclose"):
+            try:
+                await http_client.aclose()
+            except Exception:
+                pass
+
+    async def _call_streaming_once(
+        self,
+        client: Any,
+        kwargs: dict[str, Any],
+    ) -> ChatResult:
+        import openai
+
+        stream_kwargs = dict(kwargs)
+        stream_kwargs["stream"] = True
+        stream_kwargs["stream_options"] = {"include_usage": True}
+
+        start = time.perf_counter()
+        try:
+            stream_resp = await asyncio.wait_for(
+                client.chat.completions.create(**stream_kwargs),
+                timeout=self.first_chunk_timeout,
+            )
+        except TimeoutError as exc:
+            raise StreamIdleTimeoutError(
+                f"Timed out waiting {self.first_chunk_timeout:.1f}s to open stream."
+            ) from exc
+        except openai.BadRequestError as exc:
+            if "stream_options" not in str(exc).lower():
+                raise
+            stream_kwargs.pop("stream_options", None)
+            try:
+                stream_resp = await asyncio.wait_for(
+                    client.chat.completions.create(**stream_kwargs),
+                    timeout=self.first_chunk_timeout,
+                )
+            except TimeoutError as t_exc:
+                raise StreamIdleTimeoutError(
+                    f"Timed out waiting {self.first_chunk_timeout:.1f}s to open stream."
+                ) from t_exc
+
+        content_parts: list[str] = []
+        reasoning_parts: list[str] = []
+        finish_reason: str | None = None
+        last_usage_chunk: Any = None
+        received_any_chunk = False
+        aiter = stream_resp.__aiter__()
+        try:
+            while True:
+                chunk_timeout = (
+                    self.idle_timeout if received_any_chunk else self.first_chunk_timeout
+                )
+                try:
+                    chunk = await asyncio.wait_for(
+                        aiter.__anext__(), timeout=chunk_timeout
+                    )
+                except StopAsyncIteration:
+                    break
+                except TimeoutError as exc:
+                    raise StreamIdleTimeoutError(
+                        f"Stream stalled for >{chunk_timeout:.1f}s without a chunk."
+                    ) from exc
+                received_any_chunk = True
+                if getattr(chunk, "usage", None) is not None:
+                    last_usage_chunk = chunk
+                choices = getattr(chunk, "choices", None) or []
+                if not choices:
+                    continue
+                choice0 = choices[0]
+                fr = getattr(choice0, "finish_reason", None)
+                if fr is not None:
+                    finish_reason = fr
+                delta = getattr(choice0, "delta", None)
+                if delta is None:
+                    continue
+                delta_content = getattr(delta, "content", None)
+                if delta_content:
+                    content_parts.append(str(delta_content))
+                delta_reas = extract_reasoning_text(delta)
+                if delta_reas:
+                    reasoning_parts.append(delta_reas)
+        finally:
+            if hasattr(stream_resp, "close"):
+                try:
+                    maybe_coro = stream_resp.close()
+                    if asyncio.iscoroutine(maybe_coro):
+                        await maybe_coro
+                except Exception:
+                    pass
+
+        latency_ms = (time.perf_counter() - start) * 1000.0
+        content = "".join(content_parts)
+        if not content.strip():
+            if finish_reason == "length":
+                raise EmptyLengthLimitError(
+                    "API returned empty content (finish_reason='length')."
+                )
+            raise ValueError(
+                f"API returned empty content (finish_reason={finish_reason!r})."
+            )
+
+        usage_info = (
+            extract_chat_usage(last_usage_chunk)
+            if last_usage_chunk is not None
+            else {
+                "input_tokens": 0,
+                "cached_input_tokens": 0,
+                "output_tokens": 0,
+                "reasoning_tokens": 0,
+            }
+        )
+        out: ChatResult = {
+            "content": content,
+            "reasoning_content": "".join(reasoning_parts) or None,
+            "input_tokens": usage_info["input_tokens"],
+            "cached_input_tokens": usage_info["cached_input_tokens"],
+            "output_tokens": usage_info["output_tokens"],
+            "reasoning_tokens": usage_info["reasoning_tokens"],
+            "latency_ms": latency_ms,
+        }
+        if "estimated_cost_usd" in usage_info:
+            out["estimated_cost_usd"] = usage_info["estimated_cost_usd"]
+        return out
+
+    async def call(
+        self,
+        messages: list[dict[str, str]],
+        request_meta: dict[str, Any],
+        *,
+        rate_limiter: AdaptiveRateLimiter | None = None,
+    ) -> ChatResult:
+        import openai
+
+        client = self.get_client()
+        kwargs = _build_chat_kwargs(
+            self.model_config, self.default_max_output_tokens, messages, request_meta
+        )
+        limiter = rate_limiter if rate_limiter is not None else self.rate_limiter
+
+        for attempt in range(self.max_retries + 1):
+            try:
+                if limiter is not None:
+                    async with limiter.acquire():
+                        result = await self._execute_single_attempt(client, kwargs)
+                    await limiter.on_success()
+                else:
+                    result = await self._execute_single_attempt(client, kwargs)
+                return result
+            except EmptyLengthLimitError:
+                raise
+            except openai.APIStatusError as exc:
+                resp_obj = getattr(exc, "response", None)
+                headers = getattr(resp_obj, "headers", None)
+                if exc.status_code == 429 and limiter is not None:
+                    await limiter.on_rate_limit(parse_retry_after(headers))
+                if exc.status_code in RETRYABLE_STATUS_CODES and attempt < self.max_retries:
+                    wait = compute_retry_delay(
+                        attempt,
+                        status_code=exc.status_code,
+                        headers=headers,
+                        initial_backoff_seconds=self.initial_backoff_seconds,
+                        backoff_multiplier=self.backoff_multiplier,
+                    )
+                    if wait > 0:
+                        await asyncio.sleep(wait)
+                    continue
+                raise
+            except (
+                openai.APIConnectionError,
+                openai.APITimeoutError,
+                StreamIdleTimeoutError,
+                ValueError,
+            ):
+                if attempt < self.max_retries:
+                    wait = compute_retry_delay(
+                        attempt,
+                        initial_backoff_seconds=self.initial_backoff_seconds,
+                        backoff_multiplier=self.backoff_multiplier,
+                    )
+                    if wait > 0:
+                        await asyncio.sleep(wait)
+                    continue
+                raise
+        raise RuntimeError("Async chat completion retries exhausted.")
+
+    async def _execute_single_attempt(
+        self,
+        client: Any,
+        kwargs: dict[str, Any],
+    ) -> ChatResult:
+        if self.stream:
+            return await self._call_streaming_once(client, kwargs)
+
+        start = time.perf_counter()
+        response = await client.chat.completions.create(**kwargs)
+        latency_ms = (time.perf_counter() - start) * 1000.0
+        choices = getattr(response, "choices", None) or []
+        if not choices:
+            raise ValueError("API returned empty choices list.")
+        choice = choices[0]
+        msg = choice.message
+        finish_reason = getattr(choice, "finish_reason", None)
+        if msg.content is None or not msg.content.strip():
+            if finish_reason == "length":
+                raise EmptyLengthLimitError(
+                    "API returned empty content (finish_reason='length')."
+                )
+            raise ValueError(
+                f"API returned empty content (finish_reason={finish_reason!r})."
+            )
         usage_info = extract_chat_usage(response)
         out: ChatResult = {
             "content": msg.content,

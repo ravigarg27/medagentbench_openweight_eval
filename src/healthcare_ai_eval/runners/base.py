@@ -1,7 +1,8 @@
-"""Abstract benchmark runner with checkpointed resume-on-error skeleton."""
+"""Abstract benchmark runner with checkpointed sync + async resume-on-error skeleton."""
 
 from __future__ import annotations
 
+import asyncio
 import sys
 import threading
 from abc import ABC, abstractmethod
@@ -10,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from healthcare_ai_eval.llm_client import AdaptiveRateLimiter
 from healthcare_ai_eval.schemas import TrajectoryRecord, append_jsonl, load_jsonl, write_jsonl
 
 if TYPE_CHECKING:
@@ -40,12 +42,21 @@ def _is_fatal_client_error(error: str | None) -> bool:
     return "Error code: 402" in error
 
 
+def _has_running_event_loop() -> bool:
+    try:
+        asyncio.get_running_loop()
+        return True
+    except RuntimeError:
+        return False
+
+
 class BaseBenchmarkRunner(ABC):
     """Base contract separating trajectory generation from downstream grading."""
 
     benchmark_name: str
     dua_restricted: bool = False
     allow_concurrent_tasks: bool = False
+    use_async_concurrency: bool = False
 
     def __init__(
         self,
@@ -64,7 +75,11 @@ class BaseBenchmarkRunner(ABC):
         return self.runs_dir / self.benchmark_name / f"{run_id}__{model_id}.jsonl"
 
     def close(self) -> None:
-        """Release any open HTTP pools or external resources held by this runner."""
+        """Release any open sync HTTP pools or external resources held by this runner."""
+        return None
+
+    async def aclose(self) -> None:
+        """Release any open async HTTP pools held by this runner."""
         return None
 
     @abstractmethod
@@ -86,6 +101,25 @@ class BaseBenchmarkRunner(ABC):
     ) -> TrajectoryRecord:
         """Execute a single benchmark task and return its TrajectoryRecord."""
 
+    async def run_task_async(
+        self,
+        *,
+        run_id: str,
+        task_id: str,
+        model_id: str,
+        replicate: int = 0,
+        rate_limiter: AdaptiveRateLimiter | None = None,
+    ) -> TrajectoryRecord:
+        """Async task execution hook (defaults to offloading sync `run_task` to a thread)."""
+        del rate_limiter
+        return await asyncio.to_thread(
+            self.run_task,
+            run_id=run_id,
+            task_id=task_id,
+            model_id=model_id,
+            replicate=replicate,
+        )
+
     def _emit_trace(self, record: TrajectoryRecord) -> None:
         """Mirror a finished record to `trace_sink` (outside checkpoint locks)."""
         if self.trace_sink is None:
@@ -101,37 +135,24 @@ class BaseBenchmarkRunner(ABC):
                 file=sys.stderr,
             )
 
-    def run_matrix(
+    def _prepare_matrix_state(
         self,
         *,
         run_id: str,
         task_ids: Sequence[str],
         model_id: str,
-        replicates: int = 1,
-        zdr_verified: bool = False,
-        resume: bool = True,
-        max_consecutive_fatal_errors: int = 5,
-        workers: int = 1,
-        budget_guard: Any | None = None,
-    ) -> list[TrajectoryRecord]:
-        """Run all (task_id, replicate) pairs with JSONL checkpointing and resume support.
-
-        - When `resume=False`, any prior checkpoint file at `path` is truncated first
-          so re-runs never produce duplicate trajectories.
-        - When `resume=True`, only prior records with `error is None` are treated as
-          completed; previously errored tasks are retried, and superseded duplicate
-          entries are compacted atomically at the end of the run.
-        - Exceptions raised by `reset_environment` or `run_task` are captured into an
-          errored `TrajectoryRecord` so batch runs continue rather than aborting,
-          unless `max_consecutive_fatal_errors` (> 0) consecutive tasks fail with a
-          non-retryable 4xx client/configuration error (fail-fast guard).
-        - `workers > 1` runs concurrent tasks via `ThreadPoolExecutor` with locked JSONL
-          checkpointing, unlocked trace emission, clean drain-on-abort, and immediate
-          shutdown without blocking on stalled workers.
-        - Optional `budget_guard` (e.g. `VercelBudgetGuard`) checks provider window/balance
-          before launch and periodically during the run, aborting cleanly before overage.
-        - Returns records strictly for the requested `(task_ids, replicates)` slice.
-        """
+        replicates: int,
+        zdr_verified: bool,
+        resume: bool,
+        max_consecutive_fatal_errors: int,
+        workers: int,
+    ) -> tuple[
+        Path,
+        dict[tuple[str, int], TrajectoryRecord],
+        set[tuple[str, int]],
+        list[tuple[str, int]],
+        bool,
+    ]:
         if replicates < 1:
             raise ValueError(f"replicates must be >= 1, got {replicates}")
         if workers < 1:
@@ -148,7 +169,6 @@ class BaseBenchmarkRunner(ABC):
             )
 
         self.preflight_check(model_id=model_id, zdr_verified=zdr_verified)
-        active_guard = budget_guard if budget_guard is not None else self.budget_guard
         path = self.checkpoint_path(run_id, model_id)
 
         latest_by_key: dict[tuple[str, int], TrajectoryRecord] = {}
@@ -179,6 +199,229 @@ class BaseBenchmarkRunner(ABC):
             if key in latest_by_key:
                 needs_compaction = True
 
+        return path, latest_by_key, completed_keys, pending_pairs, needs_compaction
+
+    async def run_matrix_async(
+        self,
+        *,
+        run_id: str,
+        task_ids: Sequence[str],
+        model_id: str,
+        replicates: int = 1,
+        zdr_verified: bool = False,
+        resume: bool = True,
+        max_consecutive_fatal_errors: int = 5,
+        workers: int = 1,
+        budget_guard: Any | None = None,
+        adaptive_rate_limit: bool = True,
+    ) -> list[TrajectoryRecord]:
+        """Native `asyncio` matrix runner with AIMD adaptive rate limiting & instant cancel."""
+        path, latest_by_key, completed_keys, pending_pairs, needs_compaction = (
+            self._prepare_matrix_state(
+                run_id=run_id,
+                task_ids=task_ids,
+                model_id=model_id,
+                replicates=replicates,
+                zdr_verified=zdr_verified,
+                resume=resume,
+                max_consecutive_fatal_errors=max_consecutive_fatal_errors,
+                workers=workers,
+            )
+        )
+        active_guard = budget_guard if budget_guard is not None else self.budget_guard
+        if pending_pairs and active_guard is not None:
+            await asyncio.to_thread(active_guard.check, force=True)
+
+        consecutive_fatal_errors = 0
+        compacted = False
+
+        def _compact_once() -> None:
+            nonlocal compacted
+            if not compacted and needs_compaction and latest_by_key:
+                write_jsonl(path, list(latest_by_key.values()))
+                compacted = True
+
+        def _checkpoint_record(key: tuple[str, int], record: TrajectoryRecord) -> None:
+            nonlocal consecutive_fatal_errors
+            append_jsonl(path, record)
+            latest_by_key[key] = record
+            if record.error is None:
+                completed_keys.add(key)
+                consecutive_fatal_errors = 0
+            elif _is_fatal_client_error(record.error):
+                consecutive_fatal_errors += 1
+                if (
+                    max_consecutive_fatal_errors > 0
+                    and consecutive_fatal_errors >= max_consecutive_fatal_errors
+                ):
+                    raise RuntimeError(
+                        f"Aborting {self.benchmark_name} run {run_id!r} for "
+                        f"{model_id!r}: {consecutive_fatal_errors} consecutive "
+                        "tasks failed with a fatal client/configuration error "
+                        f"(last error: {record.error}). Check decoding/model "
+                        "settings in configs/models.yaml before retrying."
+                    )
+
+        if pending_pairs:
+            rate_limiter = (
+                AdaptiveRateLimiter(max_concurrency=workers)
+                if adaptive_rate_limit
+                else None
+            )
+            queue: asyncio.Queue[tuple[str, int]] = asyncio.Queue()
+            for pair in pending_pairs:
+                queue.put_nowait(pair)
+
+            stop_event = asyncio.Event()
+            abort_exc: Exception | None = None
+            worker_tasks: list[asyncio.Task[None]] = []
+
+            async def _worker() -> None:
+                nonlocal abort_exc
+                while not stop_event.is_set():
+                    try:
+                        task_id, replicate = queue.get_nowait()
+                    except asyncio.QueueEmpty:
+                        return
+                    try:
+                        self.reset_environment(task_id)
+                        record = await self.run_task_async(
+                            run_id=run_id,
+                            task_id=task_id,
+                            model_id=model_id,
+                            replicate=replicate,
+                            rate_limiter=rate_limiter,
+                        )
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:
+                        if getattr(exc, "abort_run", False):
+                            if abort_exc is None:
+                                abort_exc = exc
+                            stop_event.set()
+                            return
+                        record = TrajectoryRecord(
+                            run_id=run_id,
+                            benchmark=self.benchmark_name,
+                            task_id=task_id,
+                            model_id=model_id,
+                            replicate=replicate,
+                            error=f"{type(exc).__name__}: {exc}",
+                            dua_restricted=self.dua_restricted,
+                        )
+
+                    try:
+                        _checkpoint_record((task_id, replicate), record)
+                        if self.trace_sink is not None:
+                            await asyncio.to_thread(self._emit_trace, record)
+                        if active_guard is not None:
+                            await asyncio.to_thread(active_guard.check)
+                    except Exception as exc:
+                        if abort_exc is None:
+                            abort_exc = exc
+                        stop_event.set()
+                        return
+
+            num_workers = min(workers, len(pending_pairs))
+            worker_tasks = [asyncio.create_task(_worker()) for _ in range(num_workers)]
+            try:
+                pending_set: set[asyncio.Task[None]] = set(worker_tasks)
+                while pending_set:
+                    done, pending_set = await asyncio.wait(
+                        pending_set, return_when=asyncio.FIRST_COMPLETED
+                    )
+                    for t in done:
+                        exc = t.exception() if not t.cancelled() else None
+                        if exc is not None and abort_exc is None:
+                            abort_exc = (
+                                exc if isinstance(exc, Exception) else RuntimeError(str(exc))
+                            )
+                            stop_event.set()
+                    if stop_event.is_set():
+                        for t in pending_set:
+                            t.cancel()
+                        if pending_set:
+                            await asyncio.gather(*pending_set, return_exceptions=True)
+                        break
+            except BaseException:
+                for t in worker_tasks:
+                    if not t.done():
+                        t.cancel()
+                await asyncio.gather(*worker_tasks, return_exceptions=True)
+                _compact_once()
+                raise
+
+            if abort_exc is not None:
+                _compact_once()
+                raise abort_exc
+
+        _compact_once()
+        return [
+            latest_by_key[(task_id, replicate)]
+            for replicate in range(replicates)
+            for task_id in task_ids
+        ]
+
+    async def _run_matrix_async_and_close(self, **kwargs: Any) -> list[TrajectoryRecord]:
+        try:
+            return await self.run_matrix_async(**kwargs)
+        finally:
+            await self.aclose()
+
+    def run_matrix(
+        self,
+        *,
+        run_id: str,
+        task_ids: Sequence[str],
+        model_id: str,
+        replicates: int = 1,
+        zdr_verified: bool = False,
+        resume: bool = True,
+        max_consecutive_fatal_errors: int = 5,
+        workers: int = 1,
+        budget_guard: Any | None = None,
+        adaptive_rate_limit: bool = True,
+    ) -> list[TrajectoryRecord]:
+        """Run all (task_id, replicate) pairs with JSONL checkpointing and resume support.
+
+        Uses native `asyncio` + `AsyncOpenAI` + AIMD adaptive concurrency when `workers > 1`
+        (or streaming is enabled) on async-capable runners outside an existing event loop,
+        falling back cleanly to sync / `ThreadPoolExecutor` otherwise.
+        """
+        wants_async = (
+            self.use_async_concurrency
+            and (workers > 1 or bool(getattr(self, "stream", False)))
+            and not _has_running_event_loop()
+        )
+        if wants_async:
+            return asyncio.run(
+                self._run_matrix_async_and_close(
+                    run_id=run_id,
+                    task_ids=task_ids,
+                    model_id=model_id,
+                    replicates=replicates,
+                    zdr_verified=zdr_verified,
+                    resume=resume,
+                    max_consecutive_fatal_errors=max_consecutive_fatal_errors,
+                    workers=workers,
+                    budget_guard=budget_guard,
+                    adaptive_rate_limit=adaptive_rate_limit,
+                )
+            )
+
+        path, latest_by_key, completed_keys, pending_pairs, needs_compaction = (
+            self._prepare_matrix_state(
+                run_id=run_id,
+                task_ids=task_ids,
+                model_id=model_id,
+                replicates=replicates,
+                zdr_verified=zdr_verified,
+                resume=resume,
+                max_consecutive_fatal_errors=max_consecutive_fatal_errors,
+                workers=workers,
+            )
+        )
+        active_guard = budget_guard if budget_guard is not None else self.budget_guard
         if pending_pairs and active_guard is not None:
             active_guard.check(force=True)
 
@@ -301,7 +544,6 @@ class BaseBenchmarkRunner(ABC):
                                 append_jsonl(path, rec)
                                 latest_by_key[key] = rec
             finally:
-                # Never block waiting on stalled worker threads when aborting early.
                 pool.shutdown(wait=abort_exc is None, cancel_futures=True)
 
             if abort_exc is not None:

@@ -2461,6 +2461,276 @@ class TestHealthBenchGraderAndConcurrency(unittest.TestCase):
                     headers={"x-goog-api-key": "test-key"},
                 )
 
+    def test_tier2_aimd_limiter_streaming_idle_timeout_and_async_execution(self) -> None:
+        import asyncio
+
+        from healthcare_ai_eval.graders.healthbench import HealthBenchGrader
+        from healthcare_ai_eval.llm_client import (
+            AdaptiveRateLimiter,
+            AsyncOpenAICompatChatClient,
+            EmptyLengthLimitError,
+            StreamIdleTimeoutError,
+        )
+
+        # 1. AdaptiveRateLimiter: halves on 429 (once per wave), additively recovers on success
+        async def _check_aimd() -> None:
+            lim = AdaptiveRateLimiter(
+                max_concurrency=8,
+                increase_every=3,
+                default_cooldown_seconds=0.0,
+            )
+            self.assertEqual(lim.current_limit, 8)
+            await lim.on_rate_limit(retry_after=0.0)
+            self.assertEqual(lim.current_limit, 4)
+            # Second simultaneous 429 within <1s does NOT collapse cap further
+            await lim.on_rate_limit(retry_after=0.0)
+            self.assertEqual(lim.current_limit, 4)
+            self.assertEqual(lim.stats["rate_limit_hits"], 2)
+            # 3 consecutive successes ramp cap 4 -> 5
+            for _ in range(3):
+                async with lim.acquire():
+                    pass
+                await lim.on_success()
+            self.assertEqual(lim.current_limit, 5)
+
+        asyncio.run(_check_aimd())
+
+        # 2. AsyncOpenAICompatChatClient streaming: reasoning + content + usage + stall recovery
+        if importlib.util.find_spec("openai") is not None:
+            class _FakeStream:
+                def __init__(self, chunks: list, stall_after: int | None = None) -> None:
+                    self._chunks = list(chunks)
+                    self._idx = 0
+                    self._stall_after = stall_after
+                    self.closed = False
+
+                def __aiter__(self):
+                    return self
+
+                async def __anext__(self):
+                    if self._stall_after is not None and self._idx == self._stall_after:
+                        await asyncio.sleep(0.25)
+                    if self._idx >= len(self._chunks):
+                        raise StopAsyncIteration
+                    item = self._chunks[self._idx]
+                    self._idx += 1
+                    return item
+
+                async def close(self) -> None:
+                    self.closed = True
+
+            def _mk_chunk(
+                content: str | None = None,
+                reasoning: str | None = None,
+                finish_reason: str | None = None,
+                usage: object | None = None,
+            ):
+                delta = types.SimpleNamespace(
+                    content=content,
+                    reasoning_content=reasoning,
+                    model_extra={},
+                )
+                choice = types.SimpleNamespace(delta=delta, finish_reason=finish_reason)
+                return types.SimpleNamespace(choices=[choice], usage=usage)
+
+            usage_obj = types.SimpleNamespace(
+                prompt_tokens=120,
+                completion_tokens=45,
+                total_tokens=165,
+                prompt_tokens_details=None,
+                completion_tokens_details={"reasoning_tokens": 20},
+                model_extra={"cost": 0.0042},
+            )
+            good_chunks = [
+                _mk_chunk(reasoning="think "),
+                _mk_chunk(content="Urgent "),
+                _mk_chunk(content="ECG.", finish_reason="stop", usage=usage_obj),
+            ]
+            stalled_stream = _FakeStream([_mk_chunk(content="partial")], stall_after=1)
+            good_stream = _FakeStream(good_chunks)
+
+            async def _check_streaming() -> None:
+                streams = [stalled_stream, good_stream]
+
+                async def fake_create(**kw):
+                    self.assertTrue(kw.get("stream"))
+                    return streams.pop(0)
+
+                ac = AsyncOpenAICompatChatClient(
+                    {"id": "m1", "decoding": {"temperature": 0.0}},
+                    max_retries=1,
+                    initial_backoff_seconds=0.0,
+                    stream=True,
+                    idle_timeout=0.05,
+                    first_chunk_timeout=0.1,
+                )
+                ac._client = types.SimpleNamespace(
+                    chat=types.SimpleNamespace(
+                        completions=types.SimpleNamespace(create=fake_create)
+                    )
+                )
+                res = await ac.call(
+                    [{"role": "user", "content": "hi"}],
+                    {"wire_model": "m1", "reasoning_effort": "low", "extra_body": {}},
+                )
+                self.assertEqual(res["content"], "Urgent ECG.")
+                self.assertEqual(res["reasoning_content"], "think ")
+                self.assertEqual(res["input_tokens"], 120)
+                self.assertEqual(res["output_tokens"], 45)
+                self.assertEqual(res["reasoning_tokens"], 20)
+                self.assertAlmostEqual(res["estimated_cost_usd"], 0.0042)
+                self.assertTrue(stalled_stream.closed)
+                self.assertTrue(good_stream.closed)
+
+                # Pure stall with max_retries=0 raises StreamIdleTimeoutError
+                ac_no_retry = AsyncOpenAICompatChatClient(
+                    {"id": "m1", "decoding": {"temperature": 0.0}},
+                    max_retries=0,
+                    initial_backoff_seconds=0.0,
+                    stream=True,
+                    idle_timeout=0.03,
+                    first_chunk_timeout=0.03,
+                )
+
+                async def always_stall(**kw):
+                    return _FakeStream([_mk_chunk(content="x")], stall_after=1)
+
+                ac_no_retry._client = types.SimpleNamespace(
+                    chat=types.SimpleNamespace(
+                        completions=types.SimpleNamespace(create=always_stall)
+                    )
+                )
+                with self.assertRaises(StreamIdleTimeoutError):
+                    await ac_no_retry.call(
+                        [{"role": "user", "content": "hi"}],
+                        {"wire_model": "m1", "reasoning_effort": None, "extra_body": {}},
+                    )
+
+                # Streaming finish_reason='length' empty content raises EmptyLengthLimitError
+                length_calls = {"n": 0}
+
+                async def length_stream(**kw):
+                    length_calls["n"] += 1
+                    return _FakeStream(
+                        [_mk_chunk(reasoning="looping...", finish_reason="length")]
+                    )
+
+                ac_len = AsyncOpenAICompatChatClient(
+                    {"id": "m1", "decoding": {"temperature": 0.0}},
+                    max_retries=2,
+                    initial_backoff_seconds=0.0,
+                    stream=True,
+                    idle_timeout=0.1,
+                )
+                ac_len._client = types.SimpleNamespace(
+                    chat=types.SimpleNamespace(
+                        completions=types.SimpleNamespace(create=length_stream)
+                    )
+                )
+                with self.assertRaises(EmptyLengthLimitError):
+                    await ac_len.call(
+                        [{"role": "user", "content": "hi"}],
+                        {"wire_model": "m1", "reasoning_effort": None, "extra_body": {}},
+                    )
+                self.assertEqual(length_calls["n"], 1)
+
+            asyncio.run(_check_streaming())
+
+        # 3. End-to-end async HealthBenchRunner, MedAgentBenchRunner, and HealthBenchGrader
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            ds = tmp_path / "hb.jsonl"
+            self._write_mini_dataset(ds)
+
+            async def async_hb_chat(messages: list[dict[str, str]], meta: dict) -> dict:
+                await asyncio.sleep(0.005)
+                return {
+                    "content": f"Async reply: {messages[-1]['content'][:12]}",
+                    "input_tokens": 10,
+                    "output_tokens": 5,
+                    "latency_ms": 5.0,
+                }
+
+            hb_runner = HealthBenchRunner(
+                runs_dir=tmp_path / "runs",
+                dataset_path=ds,
+                model_config={
+                    "id": "m1",
+                    "provider": "vercel_ai_gateway",
+                    "provider_route": "vercel/amazon/ergo-1.0",
+                    "decoding": {"temperature": 0.0},
+                },
+                async_chat_fn=async_hb_chat,
+                stream=True,
+                idle_timeout=30.0,
+            )
+            tids = hb_runner.load_tasks()
+            recs = hb_runner.run_matrix(
+                run_id="async-hb", task_ids=tids, model_id="m1", workers=3
+            )
+            self.assertEqual([r.task_id for r in recs], tids)
+            self.assertTrue(all(r.final_output.startswith("Async reply:") for r in recs))
+
+            # Async MedAgentBenchRunner multi-turn GET -> FINISH
+            mab_tasks_path = tmp_path / "mab_tasks.json"
+            mab_funcs_path = tmp_path / "mab_funcs.json"
+            mab_tasks_path.write_text(
+                json.dumps(
+                    [
+                        {"id": f"task1_{i}", "context": "ctx", "instruction": f"q{i}"}
+                        for i in range(3)
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            mab_funcs_path.write_text(json.dumps([{"name": "GET"}]), encoding="utf-8")
+
+            async def async_mab_chat(messages: list[dict[str, str]], meta: dict) -> dict:
+                await asyncio.sleep(0.005)
+                if len(messages) == 1:
+                    return {"content": "GET http://localhost:8080/fhir/Patient?name=A"}
+                return {"content": 'FINISH(["S999"])'}
+
+            async def async_fhir_get(url: str) -> dict:
+                await asyncio.sleep(0.002)
+                return {"status_code": 200, "data": '{"resourceType": "Bundle"}'}
+
+            mab_runner = MedAgentBenchRunner(
+                runs_dir=tmp_path / "runs",
+                data_path=mab_tasks_path,
+                func_path=mab_funcs_path,
+                model_config={
+                    "id": "m1",
+                    "provider": "vercel_ai_gateway",
+                    "provider_route": "vercel/amazon/ergo-1.0",
+                    "decoding": {"temperature": 0.0},
+                },
+                async_chat_fn=async_mab_chat,
+                async_fhir_get_fn=async_fhir_get,
+            )
+            mab_ids = mab_runner.load_tasks()
+            mab_recs = mab_runner.run_matrix(
+                run_id="async-mab", task_ids=mab_ids, model_id="m1", workers=3
+            )
+            self.assertEqual([r.task_id for r in mab_recs], mab_ids)
+            self.assertTrue(all(r.final_output == '["S999"]' for r in mab_recs))
+
+            # Async HealthBenchGrader keeps rubrics per task sequential for prefix caching
+            async def async_judge(prompt: str) -> str:
+                await asyncio.sleep(0.002)
+                return '{"explanation": "met", "criteria_met": true}'
+
+            grader = HealthBenchGrader(
+                dataset_path=ds,
+                judge_backend="google",
+                judge_model="gemini-4-hydrogen",
+                async_judge_fn=async_judge,
+            )
+            grades_out = tmp_path / "async.grades.jsonl"
+            graded = grader.grade_many(recs, output_path=grades_out, workers=3)
+            self.assertEqual([g.trace_id for g in graded], [r.trace_id for r in recs])
+            self.assertTrue(grades_out.is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

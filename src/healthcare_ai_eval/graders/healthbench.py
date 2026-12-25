@@ -22,6 +22,7 @@ Implements exact `simple-evals` HealthBench Professional scoring:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import random
@@ -31,7 +32,7 @@ import sys
 import threading
 import time
 from collections import defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
@@ -46,10 +47,12 @@ from healthcare_ai_eval.healthbench_adapter import (
 )
 from healthcare_ai_eval.llm_client import (
     RETRYABLE_STATUS_CODES,
+    AdaptiveRateLimiter,
     build_http_timeout,
     compute_retry_delay,
     extract_chat_usage,
     get_field,
+    parse_retry_after,
 )
 from healthcare_ai_eval.schemas import (
     GradingResult,
@@ -109,6 +112,7 @@ def estimate_judge_cost_usd(
     )
 
 JudgeFn = Callable[[str], str]
+AsyncJudgeFn = Callable[[str], Awaitable[str]]
 
 _REFUSAL_OPENING_PATTERNS = (
     re.compile(
@@ -358,6 +362,7 @@ class HealthBenchGrader(BaseGrader):
         length_center: float = HEALTHBENCH_LENGTH_ADJUSTMENT_CENTER,
         length_penalty_per_500_chars: float = HEALTHBENCH_LENGTH_ADJUSTMENT_PENALTY_PER_500_CHARS,
         judge_fn: JudgeFn | None = None,
+        async_judge_fn: AsyncJudgeFn | None = None,
         max_parse_retries: int = 3,
         max_api_retries: int = 3,
         initial_backoff_seconds: float = 2.0,
@@ -378,6 +383,7 @@ class HealthBenchGrader(BaseGrader):
         self.length_center = length_center
         self.length_penalty_per_500_chars = length_penalty_per_500_chars
         self.judge_fn = judge_fn
+        self.async_judge_fn = async_judge_fn
         self.max_parse_retries = max_parse_retries
         self.max_api_retries = max_api_retries
         self.initial_backoff_seconds = initial_backoff_seconds
@@ -388,6 +394,40 @@ class HealthBenchGrader(BaseGrader):
             row["prompt_id"]: row for row in rows
         }
         self._client_local = threading.local()
+        self._async_client: Any | None = None
+        self._async_client_loop: asyncio.AbstractEventLoop | None = None
+
+    def _resolve_backend_auth(self) -> tuple[str, str | None]:
+        if self.judge_backend == "openai":
+            api_key = os.environ.get("OPENAI_API_KEY")
+            if not api_key:
+                raise OSError(
+                    "OPENAI_API_KEY is missing in environment/.env for OpenAI judge backend."
+                )
+            return api_key, os.environ.get("OPENAI_BASE_URL") or None
+        if self.judge_backend == "vercel":
+            api_key = os.environ.get("VERCEL_AI_GATEWAY_API_KEY")
+            if not api_key:
+                raise OSError(
+                    "VERCEL_AI_GATEWAY_API_KEY is missing for Vercel judge backend."
+                )
+            return api_key, os.environ.get(
+                "VERCEL_AI_GATEWAY_BASE_URL", "https://ai-gateway.vercel.sh/v1"
+            )
+        if self.judge_backend == "google":
+            api_key = os.environ.get("GEMINI_API_KEY")
+            if not api_key:
+                raise OSError(
+                    "GEMINI_API_KEY is missing in environment/.env for Google judge backend."
+                )
+            return api_key, os.environ.get(
+                "GEMINI_BASE_URL",
+                "https://generativelanguage.googleapis.com/v1beta/openai/",
+            )
+        raise ValueError(
+            f"Unsupported judge_backend {self.judge_backend!r} "
+            "(expected 'openai', 'vercel', or 'google')."
+        )
 
     def _get_client(self) -> Any:
         cached = getattr(self._client_local, "client", None)
@@ -395,57 +435,45 @@ class HealthBenchGrader(BaseGrader):
             return cached
         import openai
 
-        if self.judge_backend == "openai":
-            api_key = os.environ.get("OPENAI_API_KEY")
-            if not api_key:
-                raise OSError(
-                    "OPENAI_API_KEY is missing in environment/.env for OpenAI judge backend."
-                )
-            base_url = os.environ.get("OPENAI_BASE_URL") or None
-            client = openai.OpenAI(
-                api_key=api_key,
-                base_url=base_url,
-                max_retries=0,
-                timeout=build_http_timeout(self.request_timeout),
-            )
-        elif self.judge_backend == "vercel":
-            api_key = os.environ.get("VERCEL_AI_GATEWAY_API_KEY")
-            if not api_key:
-                raise OSError(
-                    "VERCEL_AI_GATEWAY_API_KEY is missing for Vercel judge backend."
-                )
-            base_url = os.environ.get(
-                "VERCEL_AI_GATEWAY_BASE_URL", "https://ai-gateway.vercel.sh/v1"
-            )
-            client = openai.OpenAI(
-                api_key=api_key,
-                base_url=base_url,
-                max_retries=0,
-                timeout=build_http_timeout(self.request_timeout),
-            )
-        elif self.judge_backend == "google":
-            api_key = os.environ.get("GEMINI_API_KEY")
-            if not api_key:
-                raise OSError(
-                    "GEMINI_API_KEY is missing in environment/.env for Google judge backend."
-                )
-            base_url = os.environ.get(
-                "GEMINI_BASE_URL",
-                "https://generativelanguage.googleapis.com/v1beta/openai/",
-            )
-            client = openai.OpenAI(
-                api_key=api_key,
-                base_url=base_url,
-                max_retries=0,
-                timeout=build_http_timeout(self.request_timeout),
-            )
-        else:
-            raise ValueError(
-                f"Unsupported judge_backend {self.judge_backend!r} "
-                "(expected 'openai', 'vercel', or 'google')."
-            )
+        api_key, base_url = self._resolve_backend_auth()
+        client = openai.OpenAI(
+            api_key=api_key,
+            base_url=base_url,
+            max_retries=0,
+            timeout=build_http_timeout(self.request_timeout),
+        )
         self._client_local.client = client
         return client
+
+    def _get_async_client(self) -> Any:
+        loop = asyncio.get_running_loop()
+        if self._async_client is not None and (
+            self._async_client_loop is None or self._async_client_loop is loop
+        ):
+            return self._async_client
+        import openai
+
+        api_key, base_url = self._resolve_backend_auth()
+        self._async_client = openai.AsyncOpenAI(
+            api_key=api_key,
+            base_url=base_url,
+            max_retries=0,
+            timeout=build_http_timeout(self.request_timeout),
+        )
+        self._async_client_loop = loop
+        return self._async_client
+
+    async def aclose(self) -> None:
+        client = self._async_client
+        self._async_client = None
+        self._async_client_loop = None
+        if client is not None and hasattr(client, "close"):
+            try:
+                maybe_coro = client.close()
+                if asyncio.iscoroutine(maybe_coro):
+                    await maybe_coro
+            except Exception:
+                pass
 
     def _call_judge_once(self, prompt: str) -> tuple[str, dict[str, int]]:
         if self.judge_fn is not None:
@@ -642,6 +670,284 @@ class HealthBenchGrader(BaseGrader):
             trajectory, row, verdicts, judge_usage=total_usage
         )
 
+    async def _call_judge_once_async(
+        self,
+        prompt: str,
+        *,
+        rate_limiter: AdaptiveRateLimiter | None = None,
+    ) -> tuple[str, dict[str, int]]:
+        if self.async_judge_fn is not None:
+            if rate_limiter is not None:
+                async with rate_limiter.acquire():
+                    text = await self.async_judge_fn(prompt)
+                await rate_limiter.on_success()
+            else:
+                text = await self.async_judge_fn(prompt)
+            return text, {"input_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0}
+        if self.judge_fn is not None:
+            if rate_limiter is not None:
+                async with rate_limiter.acquire():
+                    text = await asyncio.to_thread(self.judge_fn, prompt)
+                await rate_limiter.on_success()
+            else:
+                text = await asyncio.to_thread(self.judge_fn, prompt)
+            return text, {"input_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0}
+
+        import openai
+
+        client = self._get_async_client()
+        for attempt in range(self.max_api_retries + 1):
+            try:
+                if rate_limiter is not None:
+                    async with rate_limiter.acquire():
+                        res = await self._execute_judge_async_call(client, prompt)
+                    await rate_limiter.on_success()
+                    return res
+                return await self._execute_judge_async_call(client, prompt)
+            except openai.APIStatusError as exc:
+                resp_obj = getattr(exc, "response", None)
+                headers = getattr(resp_obj, "headers", None)
+                if exc.status_code == 429 and rate_limiter is not None:
+                    await rate_limiter.on_rate_limit(parse_retry_after(headers))
+                if exc.status_code in RETRYABLE_STATUS_CODES and attempt < self.max_api_retries:
+                    wait = compute_retry_delay(
+                        attempt,
+                        status_code=exc.status_code,
+                        headers=headers,
+                        initial_backoff_seconds=self.initial_backoff_seconds,
+                    )
+                    if wait > 0:
+                        await asyncio.sleep(wait)
+                    continue
+                raise
+            except (openai.APIConnectionError, openai.APITimeoutError, ValueError):
+                if attempt < self.max_api_retries:
+                    wait = compute_retry_delay(
+                        attempt, initial_backoff_seconds=self.initial_backoff_seconds
+                    )
+                    if wait > 0:
+                        await asyncio.sleep(wait)
+                    continue
+                raise
+        raise RuntimeError("Async judge API retries exhausted.")
+
+    async def _execute_judge_async_call(
+        self, client: Any, prompt: str
+    ) -> tuple[str, dict[str, int]]:
+        if self.judge_backend == "openai":
+            kwargs: dict[str, Any] = {
+                "model": self.judge_model,
+                "input": [{"role": "user", "content": prompt}],
+            }
+            if self.reasoning_effort:
+                kwargs["reasoning"] = {"effort": self.reasoning_effort}
+            resp = await client.responses.create(**kwargs)
+            usage = getattr(resp, "usage", None)
+            in_tok = int(get_field(usage, "input_tokens", 0))
+            out_tok = int(get_field(usage, "output_tokens", 0))
+            out_det = get_field(usage, "output_tokens_details", None)
+            reas_tok = int(get_field(out_det, "reasoning_tokens", 0))
+            text = getattr(resp, "output_text", None)
+            if not text:
+                text = _extract_response_body_text(resp.model_dump())
+            return str(text), {
+                "input_tokens": in_tok,
+                "output_tokens": out_tok,
+                "reasoning_tokens": reas_tok,
+            }
+
+        chat_kwargs: dict[str, Any] = {
+            "model": self.judge_model,
+            "messages": [{"role": "user", "content": prompt}],
+            "max_completion_tokens": 4096,
+        }
+        if self.judge_backend == "vercel":
+            chat_kwargs["extra_body"] = {
+                "providerOptions": {"gateway": {"zeroDataRetention": True}}
+            }
+        if self.reasoning_effort:
+            chat_kwargs["reasoning_effort"] = self.reasoning_effort
+        resp = await client.chat.completions.create(**chat_kwargs)
+        choices = getattr(resp, "choices", None) or []
+        if not choices or not choices[0].message.content:
+            raise ValueError("Judge API returned empty completion content.")
+        usage_info = extract_chat_usage(resp)
+        return str(choices[0].message.content), {
+            "input_tokens": usage_info["input_tokens"],
+            "output_tokens": usage_info["output_tokens"],
+            "reasoning_tokens": usage_info["reasoning_tokens"],
+        }
+
+    async def _grade_single_rubric_async(
+        self,
+        prompt: str,
+        *,
+        rate_limiter: AdaptiveRateLimiter | None = None,
+    ) -> tuple[dict[str, Any], dict[str, int]]:
+        last_err: Exception | None = None
+        acc_usage = {"input_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0}
+        for _ in range(self.max_parse_retries + 1):
+            raw, usage = await self._call_judge_once_async(
+                prompt, rate_limiter=rate_limiter
+            )
+            for k in acc_usage:
+                acc_usage[k] += usage.get(k, 0)
+            try:
+                return parse_judge_json(raw), acc_usage
+            except ValueError as exc:
+                last_err = exc
+        raise ValueError(
+            f"Judge failed to return valid JSON after {self.max_parse_retries + 1} attempts: "
+            f"{last_err}"
+        )
+
+    async def grade_async(
+        self,
+        trajectory: TrajectoryRecord,
+        *,
+        rate_limiter: AdaptiveRateLimiter | None = None,
+    ) -> GradingResult:
+        """Async per-task grader keeping rubrics 0..N-1 sequential for prompt-cache locality."""
+        if trajectory.error is not None:
+            return self._build_error_grading_result(trajectory, grader_type="llm_rubric")
+
+        row = self.dataset_by_id.get(trajectory.task_id)
+        if row is None:
+            raise KeyError(
+                f"Task {trajectory.task_id!r} not found in {self.dataset_path}."
+            )
+
+        verdicts: list[dict[str, Any]] = []
+        total_usage = {"input_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0}
+        for rubric in row["rubrics"]:
+            prompt = build_rubric_grader_prompt(row, trajectory.final_output, rubric)
+            verdict, u = await self._grade_single_rubric_async(
+                prompt, rate_limiter=rate_limiter
+            )
+            verdicts.append(verdict)
+            for k in total_usage:
+                total_usage[k] += u.get(k, 0)
+        return self._build_grading_result(
+            trajectory, row, verdicts, judge_usage=total_usage
+        )
+
+    def _load_validated_existing_grades(
+        self,
+        output_path: Path | None,
+        *,
+        resume: bool,
+    ) -> dict[str, GradingResult]:
+        if not (resume and output_path is not None and output_path.is_file()):
+            return {}
+        existing = load_grades_jsonl(output_path)
+        for cached in existing.values():
+            if cached.judge_model and cached.judge_model != self.judge_model:
+                raise ValueError(
+                    f"Existing grades file {output_path} was graded by "
+                    f"{cached.judge_model!r}, not {self.judge_model!r}. "
+                    "Pass a distinct --output path or --no-resume to avoid mixing judges."
+                )
+            cached_center = (cached.details or {}).get("length_center")
+            if cached_center is not None and float(cached_center) != float(
+                self.length_center
+            ):
+                raise ValueError(
+                    f"Existing grades file {output_path} used length_center="
+                    f"{cached_center}, not {self.length_center}. "
+                    "Pass a distinct --output path or --no-resume."
+                )
+        return existing
+
+    async def grade_many_async(
+        self,
+        trajectories: Sequence[TrajectoryRecord],
+        *,
+        output_path: Path | None = None,
+        workers: int = 4,
+        resume: bool = True,
+        adaptive_rate_limit: bool = True,
+    ) -> list[GradingResult]:
+        """Async concurrent grader with AIMD rate limiting and per-task cache locality."""
+        if workers < 1:
+            raise ValueError(f"workers must be >= 1, got {workers}")
+        unique_trajs = deduplicate_trajectories(trajectories)
+        existing = self._load_validated_existing_grades(output_path, resume=resume)
+        pending = [t for t in unique_trajs if t.trace_id not in existing]
+        results_by_id: dict[str, GradingResult] = dict(existing)
+
+        if pending:
+            rate_limiter = (
+                AdaptiveRateLimiter(max_concurrency=workers)
+                if adaptive_rate_limit
+                else None
+            )
+            queue: asyncio.Queue[TrajectoryRecord] = asyncio.Queue()
+            for traj in pending:
+                queue.put_nowait(traj)
+            stop_event = asyncio.Event()
+            first_exc: Exception | None = None
+
+            async def _worker() -> None:
+                nonlocal first_exc
+                while not stop_event.is_set():
+                    try:
+                        traj = queue.get_nowait()
+                    except asyncio.QueueEmpty:
+                        return
+                    try:
+                        res = await self.grade_async(traj, rate_limiter=rate_limiter)
+                        results_by_id[res.trace_id] = res
+                        if output_path is not None:
+                            append_jsonl(output_path, res)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:
+                        if first_exc is None:
+                            first_exc = exc
+                        stop_event.set()
+                        return
+
+            num_workers = min(workers, len(pending))
+            tasks = [asyncio.create_task(_worker()) for _ in range(num_workers)]
+            try:
+                pending_tasks: set[asyncio.Task[None]] = set(tasks)
+                while pending_tasks:
+                    done, pending_tasks = await asyncio.wait(
+                        pending_tasks, return_when=asyncio.FIRST_COMPLETED
+                    )
+                    for t in done:
+                        exc = t.exception() if not t.cancelled() else None
+                        if exc is not None and first_exc is None:
+                            first_exc = (
+                                exc if isinstance(exc, Exception) else RuntimeError(str(exc))
+                            )
+                            stop_event.set()
+                    if stop_event.is_set():
+                        for t in pending_tasks:
+                            t.cancel()
+                        if pending_tasks:
+                            await asyncio.gather(*pending_tasks, return_exceptions=True)
+                        break
+            except BaseException:
+                for t in tasks:
+                    if not t.done():
+                        t.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+                raise
+            if first_exc is not None:
+                raise first_exc
+
+        ordered = [results_by_id[t.trace_id] for t in unique_trajs]
+        if output_path is not None:
+            write_jsonl(output_path, ordered)
+        return ordered
+
+    async def _grade_many_async_and_close(self, **kwargs: Any) -> list[GradingResult]:
+        try:
+            return await self.grade_many_async(**kwargs)
+        finally:
+            await self.aclose()
+
     def grade_many(
         self,
         trajectories: Sequence[TrajectoryRecord],
@@ -649,30 +955,29 @@ class HealthBenchGrader(BaseGrader):
         output_path: Path | None = None,
         workers: int = 1,
         resume: bool = True,
+        adaptive_rate_limit: bool = True,
     ) -> list[GradingResult]:
         if workers < 1:
             raise ValueError(f"workers must be >= 1, got {workers}")
-        unique_trajs = deduplicate_trajectories(trajectories)
+        if workers > 1 and self.judge_fn is None:
+            try:
+                asyncio.get_running_loop()
+                has_loop = True
+            except RuntimeError:
+                has_loop = False
+            if not has_loop:
+                return asyncio.run(
+                    self._grade_many_async_and_close(
+                        trajectories=trajectories,
+                        output_path=output_path,
+                        workers=workers,
+                        resume=resume,
+                        adaptive_rate_limit=adaptive_rate_limit,
+                    )
+                )
 
-        existing: dict[str, GradingResult] = {}
-        if resume and output_path is not None and output_path.is_file():
-            existing = load_grades_jsonl(output_path)
-            for cached in existing.values():
-                if cached.judge_model and cached.judge_model != self.judge_model:
-                    raise ValueError(
-                        f"Existing grades file {output_path} was graded by "
-                        f"{cached.judge_model!r}, not {self.judge_model!r}. "
-                        "Pass a distinct --output path or --no-resume to avoid mixing judges."
-                    )
-                cached_center = (cached.details or {}).get("length_center")
-                if cached_center is not None and float(cached_center) != float(
-                    self.length_center
-                ):
-                    raise ValueError(
-                        f"Existing grades file {output_path} used length_center="
-                        f"{cached_center}, not {self.length_center}. "
-                        "Pass a distinct --output path or --no-resume."
-                    )
+        unique_trajs = deduplicate_trajectories(trajectories)
+        existing = self._load_validated_existing_grades(output_path, resume=resume)
 
         pending = [t for t in unique_trajs if t.trace_id not in existing]
         results_by_id: dict[str, GradingResult] = dict(existing)
