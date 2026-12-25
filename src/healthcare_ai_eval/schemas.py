@@ -4,11 +4,16 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
+
+
+class _JsonlSerializable(Protocol):
+    def to_json(self) -> str: ...
 
 
 def dumps_jsonl(obj: Any) -> str:
@@ -206,23 +211,36 @@ def deduplicate_trajectories(
     return list(latest.values())
 
 
-def append_jsonl(path: Path, record: TrajectoryRecord) -> None:
-    """Append a single TrajectoryRecord to a JSONL checkpoint file."""
+def append_jsonl(path: Path, record: _JsonlSerializable) -> None:
+    """Append a single JSONL-serializable record to a checkpoint file."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as handle:
         handle.write(record.to_json() + "\n")
         handle.flush()
 
 
-def write_jsonl(path: Path, records: Sequence[TrajectoryRecord]) -> None:
-    """Atomically write TrajectoryRecord entries to a JSONL file."""
+def write_jsonl(path: Path, records: Sequence[_JsonlSerializable]) -> None:
+    """Atomically write JSONL-serializable records using a unique temp file."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.with_name(f".{path.name}.tmp")
-    with tmp_path.open("w", encoding="utf-8") as handle:
-        for record in records:
-            handle.write(record.to_json() + "\n")
-        handle.flush()
-    os.replace(tmp_path, path)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_path = Path(handle.name)
+            for record in records:
+                handle.write(record.to_json() + "\n")
+            handle.flush()
+        os.replace(tmp_path, path)
+    except Exception:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def load_jsonl(

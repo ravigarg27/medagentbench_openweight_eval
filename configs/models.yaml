@@ -1,16 +1,14 @@
-# Finalized Open-Weights-Only Evaluation Matrix (10 Active Models — "Fast & Clean")
+# Finalized Open-Weights Evaluation Matrix (10 Active Open-Weights Models)
 #
-# Routing plan:
-#   1. Vercel AI Gateway (Token Pass + overflow): Kimi K3.1 Pro, DeepSeek V4.1 Flash 1214,
-#      GLM-5.3, Amazon Ergo 1.0
-#   2. Ollama Cloud Pro ($20/mo -> $60 blanket-ZDR credits): Muse Spark Open
-#   3. Vercel AI Gateway PAYG (0% markup + per-request ZDR): Mistral 5 Flash, Inkling 2 Small,
-#      Gemma 4 26B A4B, Qwen4 35B A3B
-#   4. Self-hosted A100 80GB GPU VM (Hyperstack / RunPod Secure): MedGemma 2 26B MoE
+# Routing plan (live-verified on Vercel AI Gateway 2026-12-24):
+#   1. Vercel AI Gateway Token Pass: Kimi K3.1 Pro (5x off), DeepSeek V4.1 Flash 1214 (10x off),
+#      GLM-5.3 (20x off), Amazon Ergo 1.0 (5x off)
+#   2. Vercel AI Gateway PAYG (0% markup + per-request ZDR): Muse Spark Open,
+#      Mistral 5 Flash, Inkling 2 Small, Gemma 4 26B A4B, Qwen4 35B A3B
+#   3. Self-hosted A100 80GB GPU VM (Modal / Hyperstack / RunPod Secure): MedGemma 2 26B MoE
 #
-# Closed frontier models are cited from published official/leaderboard sources below
-# instead of being re-run, cutting cost by >65% and removing OpenAI same-family judge bias.
-# Verify exact live Vercel / Ollama Cloud slugs before Phase 2.
+# Closed frontier models (including Gemini 4 Neon after its MedAgentBench run) are cited
+# from published official/leaderboard sources below instead of being re-run.
 
 models:
   # --- Vercel AI Gateway: $20 Token Pass Plus (blanket ZDR) ---
@@ -33,13 +31,15 @@ models:
     params_total: "~3T"
     params_active: tbd
     precision: api_fp8_or_bf16
+    input_modalities: [text, image]
     decoding:
       temperature: 0.0
       reasoning_effort: medium
-      max_output_tokens: 16384
+      max_output_tokens: 65536
     zdr_mode: per_request_zdr
-    zdr_verified: false # Flip to true only after verifying ZDR in Phase 1 (docs/evaluation-concerns-and-risks.md #1)
-    notes: "Current overall open-weights leader (1.05M context). 4x drain multiplier on Token Pass."
+    zdr_tier: strict_audited_zdr
+    zdr_verified: true # Live-verified via Vercel /v1/models (strict_audited_zdr=some) + ZDR probe 2026-12-24
+    notes: "Current overall open-weights leader (1M context). Verified 5x Token Pass discount (0.2x drain)."
 
   - id: deepseek-v4.1-flash-1214
     display_name: DeepSeek V4.1 Flash (1214)
@@ -60,13 +60,15 @@ models:
     params_total: tbd
     params_active: tbd
     precision: api_fp8_or_bf16
+    input_modalities: [text, image, pdf]
     decoding:
       temperature: 0.0
       reasoning_effort: medium
-      max_output_tokens: 16384
+      max_output_tokens: 65536
     zdr_mode: per_request_zdr
-    zdr_verified: false # Flip to true only after verifying ZDR in Phase 1 (docs/evaluation-concerns-and-risks.md #1)
-    notes: "Direct successor to DeepSeek V4-Pro. Calibration anchor: HealthBench Prof. ~50.7%."
+    zdr_tier: strict_audited_zdr
+    zdr_verified: true # Live-verified via Vercel /v1/models (strict_audited_zdr=some) + ZDR probe 2026-12-24
+    notes: "Direct successor to DeepSeek V4-Pro. Verified 10x Token Pass discount (0.1x drain). Calibration anchor: HealthBench Prof. ~50.7%."
 
   - id: glm-5.3
     display_name: GLM-5.3
@@ -87,13 +89,15 @@ models:
     params_total: tbd
     params_active: tbd
     precision: api_fp8_or_bf16
+    input_modalities: [text]
     decoding:
       temperature: 0.0
       reasoning_effort: medium
-      max_output_tokens: 16384
+      max_output_tokens: 65536
     zdr_mode: per_request_zdr
-    zdr_verified: false # Flip to true only after verifying ZDR in Phase 1
-    notes: "Open-weights GLM-5.3 routed via Vercel Token Pass (1x allowance tier, reasoning enabled)."
+    zdr_tier: strict_audited_zdr
+    zdr_verified: true # Live-verified via Vercel /v1/models (strict_audited_zdr=some) + ZDR probe 2026-12-24
+    notes: "Open-weights GLM-5.3 routed via Vercel Token Pass (verified 20x discount / 0.05x drain). Text-only on Vercel."
 
   - id: ergo-1.0
     display_name: Amazon Ergo 1.0
@@ -114,40 +118,46 @@ models:
     params_total: "1.1T"
     params_active: "55B"
     precision: api_fp8_or_bf16
+    input_modalities: [text]
     decoding:
       temperature: 0.0
       reasoning_effort: medium
-      max_output_tokens: 16384
+      max_output_tokens: 65536
     zdr_mode: per_request_zdr
-    zdr_verified: false # Flip to true only after verifying ZDR in Phase 1
-    notes: "US open-weights 1.1T/55B MoE frontier model routed via Vercel Token Pass (reasoning enabled)."
+    zdr_tier: audited_zdr
+    zdr_verified: true # Live-verified via Vercel /v1/models (audited_zdr=some) + ZDR probe 2026-12-24
+    notes: "US open-weights 1.1T/55B MoE frontier model routed via Vercel Token Pass (verified 5x discount / 0.2x drain). Text-only on Vercel."
 
-  # --- Ollama Cloud Pro: $20/mo -> $60 blanket-ZDR credits ---
-
+  # --- Vercel AI Gateway: Standard PAYG (0% markup + per-request ZDR) ---
   - id: muse-spark-open
     display_name: Muse Spark Open
     lab: Meta Superintelligence Labs
     tier: dec_2026_challenger
     enabled: true
-    status: pending_slug_verification
-    provider: ollama_cloud
-    billing_bucket: ollama_cloud_pro
-    api_key_env: OLLAMA_API_KEY
-    base_url_env: OLLAMA_CLOUD_BASE_URL
-    provider_route: ollama_cloud/muse-spark-open
-    checkpoint_id: muse-spark-open
+    status: pinned
+    provider: vercel_ai_gateway
+    billing_bucket: vercel_payg
+    api_key_env: VERCEL_AI_GATEWAY_API_KEY
+    base_url_env: VERCEL_AI_GATEWAY_BASE_URL
+    provider_route: vercel/meta/muse-spark-open
+    checkpoint_id: meta/muse-spark-open
+    pricing:
+      input_per_1m: 1.25
+      cached_input_per_1m: 0.15
+      output_per_1m: 4.25
     params_total: "816B"
     params_active: "42B"
     precision: api_fp8_or_bf16
+    input_modalities: [text, image, audio, video]
     decoding:
       temperature: null # Verify whether reasoning model supports temperature=0
       reasoning_effort: medium
-      max_output_tokens: 16384
-    zdr_mode: blanket_zdr
-    zdr_verified: false # Flip to true only after verifying Ollama Cloud ZDR in Phase 1
-    notes: "US open-weights reasoning model optimized for agentic tool calling."
+      max_output_tokens: 65536
+    zdr_mode: per_request_zdr
+    zdr_tier: strict_audited_zdr
+    zdr_verified: true # Live-verified via Vercel /v1/models (strict_audited_zdr=some) + ZDR probe 2026-12-24
+    notes: "US open-weights omni-multimodal reasoning model live on Vercel AI Gateway PAYG (no Ollama Cloud subscription needed)."
 
-  # --- Vercel AI Gateway: Standard PAYG (0% markup + per-request ZDR) ---
   - id: mistral-5-flash
     display_name: Mistral 5 Flash
     lab: Mistral AI
@@ -167,12 +177,14 @@ models:
     params_total: "422B"
     params_active: "24B"
     precision: api_fp8_or_bf16
+    input_modalities: [text, image, pdf]
     decoding:
       temperature: null # Provider rejects temperature=0 ("controlled by reasoning_effort")
       reasoning_effort: medium
-      max_output_tokens: 16384
+      max_output_tokens: 65536
     zdr_mode: per_request_zdr
-    zdr_verified: false # Flip to true only after verifying zeroDataRetention=true in Phase 1
+    zdr_tier: zdr_only
+    zdr_verified: false # Live probe passed ZDR (zdr=all), but audited_zdr=none on Vercel; review before DUA runs
     notes: "European open-weights challenger; ~$0.21/$0.60 per 1M tokens. Omitted temperature (controlled by reasoning_effort)."
 
   - id: inkling-2-small
@@ -200,13 +212,15 @@ models:
     params_total: "594B"
     params_active: "17B-18B"
     precision: api_fp8_or_bf16
+    input_modalities: [text, image]
     decoding:
       temperature: 0.0
       reasoning_effort: medium
-      max_output_tokens: 16384
+      max_output_tokens: 65536
     zdr_mode: per_request_zdr
-    zdr_verified: false # Flip to true only after verifying zeroDataRetention=true in Phase 1
-    notes: "US open-weights MoE challenger (~$0.15-$0.30 / $0.50-$1.00 per 1M tokens)."
+    zdr_tier: strict_audited_zdr
+    zdr_verified: true # Live-verified via Vercel /v1/models (strict_audited_zdr=some) + ZDR probe 2026-12-24
+    notes: "US open-weights MoE challenger (~$0.30 / $1.00 per 1M tokens). Verified image vision support on Vercel."
 
   - id: gemma-4-26b-a4b
     display_name: Gemma 4 26B A4B
@@ -227,10 +241,11 @@ models:
     params_total: "26B"
     params_active: "4B"
     precision: api_fp8_or_bf16
+    input_modalities: [text, image, pdf]
     decoding:
       temperature: 0.0
       reasoning_effort: null
-      max_output_tokens: 16384
+      max_output_tokens: 65536
     extra_body:
       providerOptions:
         gateway:
@@ -239,7 +254,8 @@ models:
           chat_template_kwargs:
             enable_thinking: true
     zdr_mode: per_request_zdr
-    zdr_verified: false # Flip to true only after verifying zeroDataRetention=true in Phase 1
+    zdr_tier: audited_zdr
+    zdr_verified: true # Live-verified via Vercel /v1/models (zdr=all, audited_zdr=some) + Vertex ZDR probe 2026-12-24
     notes: "RQ2 base-model control for MedGemma 2. Published MedAgentBench anchor: 81.3%. Vertex MaaS requires providerOptions.vertex.chat_template_kwargs.enable_thinking=true for reasoning (ignores standard reasoning_effort)."
 
   - id: qwen4-35b-a3b
@@ -261,15 +277,17 @@ models:
     params_total: "35B"
     params_active: "3B"
     precision: api_fp8_or_bf16
+    input_modalities: [text, image, video]
     decoding:
       temperature: 0.0
       reasoning_effort: null
-      max_output_tokens: 16384
+      max_output_tokens: 65536
     zdr_mode: per_request_zdr
-    zdr_verified: false # Flip to true only after verifying zeroDataRetention=true in Phase 1
-    notes: "Compact generalist MoE baseline (~$0.02-$0.06 / $0.15-$0.36 per 1M tokens)."
+    zdr_tier: strict_audited_zdr
+    zdr_verified: true # Live-verified via Vercel /v1/models (strict_audited_zdr=some) + ZDR probe 2026-12-24
+    notes: "Compact generalist MoE baseline ($0.06 / $0.36 per 1M tokens)."
 
-  # --- Self-Hosted A100 80GB GPU VM (Hyperstack / RunPod Secure) ---
+  # --- Self-Hosted A100 80GB GPU VM (Modal / Hyperstack / RunPod Secure) ---
   - id: medgemma-2-26b-moe
     display_name: MedGemma 2 26B MoE
     lab: Google Research
@@ -285,20 +303,22 @@ models:
     params_total: "26B"
     params_active: "4B"
     precision: bf16_or_fp8_preferred
+    input_modalities: [text, image]
     decoding:
       temperature: 0.0
       reasoning_effort: null
-      max_output_tokens: 16384
+      max_output_tokens: 65536
     zdr_mode: self_hosted
+    zdr_tier: self_hosted
     zdr_verified: false # Self-hosted GPU VM; flip to true once local VM isolation is verified
     notes: "Not hosted on Vercel or Ollama Cloud. Published MedAgentBench anchor: 86.3%."
 
-  # --- Optional Live Closed Frontier Anchor: Google AI Studio Paid Tier ---
+  # --- Closed Frontier Anchor (Completed on MedAgentBench; disabled for subsequent benchmarks) ---
   - id: gemini-4-neon
     display_name: Gemini 4 Neon
     lab: Google DeepMind
     tier: closed_frontier_anchor
-    enabled: true
+    enabled: false # Completed MedAgentBench (phase2-mab); skip re-running where Gemini 4 Medicine paper already reports scores
     status: pinned
     provider: google_ai_studio
     billing_bucket: google_ai_pro_credits
@@ -313,13 +333,15 @@ models:
     params_total: proprietary
     params_active: proprietary
     precision: api_proprietary
+    input_modalities: [text, image, pdf, video]
     decoding:
       temperature: 0.0
       reasoning_effort: medium
-      max_output_tokens: 16384
+      max_output_tokens: 65536
     zdr_mode: paid_api_no_training
-    zdr_verified: false # Paid AI Studio tier opts out of training; verify formal ZDR before DUA runs
-    notes: "Live proprietary frontier anchor run on Google AI Pro monthly API credits."
+    zdr_tier: non_zdr_consumer_paid
+    zdr_verified: false # Paid AI Studio tier opts out of training; use Vertex AI ZDR if ever run on DUA tasks
+    notes: "Completed MedAgentBench live anchor (203/300 strict). Cited from published Gemini 4 Medicine paper on HealthBench Pro (63.6%) and subsequent suites."
 
 # Cited proprietary reference anchors (NOT re-run in this open-weights-only study)
 published_references:
@@ -352,3 +374,18 @@ published_references:
     lab: OpenAI
     healthbench_professional_length_adjusted: 66.3
     source: "OpenAI / healthbenchprofessional.com / BenchLM"
+
+  - name: Gemini 4 Neon
+    lab: Google DeepMind
+    healthbench_professional_length_adjusted: 63.6
+    source: "Capabilities of Gemini 4 in Medicine (arXiv:2612.38225) / healthbenchprofessional.com"
+
+  - name: Gemini 4 Hydrogen
+    lab: Google DeepMind
+    healthbench_professional_length_adjusted: 59.6
+    source: "Capabilities of Gemini 4 in Medicine (arXiv:2612.38225) / healthbenchprofessional.com"
+
+  - name: Human Physicians (Specialist-Matched)
+    lab: Benchmark Human Baseline
+    healthbench_professional_length_adjusted: 43.7
+    source: "OpenAI HealthBench Professional release"

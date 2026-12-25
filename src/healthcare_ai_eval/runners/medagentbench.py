@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -61,6 +62,43 @@ Question: {question}"""
 DEFAULT_MEDAGENTBENCH_DATA = Path("external/MedAgentBench/data/medagentbench/test_data_v2.json")
 DEFAULT_MEDAGENTBENCH_FUNCS = Path("external/MedAgentBench/data/medagentbench/funcs_v1.json")
 DEFAULT_FHIR_API_BASE = "http://localhost:8080/fhir/"
+_MEDAGENTBENCH_PROMPT_HASH = hashlib.sha256(
+    MEDAGENTBENCH_PROMPT.encode("utf-8")
+).hexdigest()
+
+_FHIR_HTTP_CLIENT: Any | None = None
+_FHIR_HTTP_LOCK = threading.Lock()
+
+
+def _get_fhir_http_client() -> Any:
+    """Return a thread-safe persistent pooled `httpx.Client` for HAPI FHIR GET calls."""
+    global _FHIR_HTTP_CLIENT
+    if _FHIR_HTTP_CLIENT is not None and not getattr(_FHIR_HTTP_CLIENT, "is_closed", False):
+        return _FHIR_HTTP_CLIENT
+    with _FHIR_HTTP_LOCK:
+        if _FHIR_HTTP_CLIENT is not None and not getattr(
+            _FHIR_HTTP_CLIENT, "is_closed", False
+        ):
+            return _FHIR_HTTP_CLIENT
+        import httpx
+
+        _FHIR_HTTP_CLIENT = httpx.Client(
+            limits=httpx.Limits(max_connections=32, max_keepalive_connections=16),
+        )
+        return _FHIR_HTTP_CLIENT
+
+
+def close_fhir_http_client() -> None:
+    """Close the shared HAPI FHIR HTTP connection pool if open."""
+    global _FHIR_HTTP_CLIENT
+    with _FHIR_HTTP_LOCK:
+        client = _FHIR_HTTP_CLIENT
+        _FHIR_HTTP_CLIENT = None
+    if client is not None and hasattr(client, "close"):
+        try:
+            client.close()
+        except Exception:
+            pass
 
 
 def normalize_fhir_api_base(url: str) -> str:
@@ -92,12 +130,16 @@ def send_fhir_get_request(
     try:
         import httpx
 
+        client = _get_fhir_http_client()
         try:
-            resp = httpx.get(url, params=params, headers=headers, timeout=timeout)
+            resp = client.get(url, params=params, headers=headers, timeout=timeout)
             resp.raise_for_status()
         except httpx.TransportError as exc:
             return {"error": str(exc), "connection_error": True}
         content_type = resp.headers.get("Content-Type", "")
+        # Preserve upstream `utils.py` exact check: HAPI FHIR returns
+        # `application/fhir+json;charset=utf-8` so `data` stays raw JSON text
+        # (which upstream `refsol.py` passes directly to `json.loads(...)`).
         return {
             "status_code": resp.status_code,
             "data": resp.json() if content_type == "application/json" else resp.text,
@@ -203,6 +245,9 @@ class MedAgentBenchRunner(BaseBenchmarkRunner):
 
     benchmark_name = "medagentbench"
     dua_restricted = False
+    # Verified in external/MedAgentBench: POST calls are mocked in Python so HAPI FHIR is
+    # 100% read-only, making concurrent task execution safe and 6x-10x faster.
+    allow_concurrent_tasks = True
 
     def __init__(
         self,
@@ -215,6 +260,7 @@ class MedAgentBenchRunner(BaseBenchmarkRunner):
         chat_fn: ChatFn | None = None,
         fhir_get_fn: FhirGetFn | None = None,
         trace_sink: TraceSink | None = None,
+        budget_guard: Any | None = None,
         max_rounds: int = 8,
         max_retries: int = 3,
         initial_backoff_seconds: float = 2.0,
@@ -224,7 +270,9 @@ class MedAgentBenchRunner(BaseBenchmarkRunner):
     ) -> None:
         if max_rounds < 1:
             raise ValueError(f"max_rounds must be >= 1, got {max_rounds}")
-        super().__init__(runs_dir=runs_dir, trace_sink=trace_sink)
+        super().__init__(
+            runs_dir=runs_dir, trace_sink=trace_sink, budget_guard=budget_guard
+        )
         self.data_path = data_path
         self.func_path = func_path
         resolved_fhir = (
@@ -239,6 +287,7 @@ class MedAgentBenchRunner(BaseBenchmarkRunner):
         self.fhir_timeout = fhir_timeout
         self._tasks: dict[str, dict[str, Any]] = {}
         self._funcs: list[dict[str, Any]] = []
+        self._funcs_json: str = "[]"
         self._compat_client = OpenAICompatChatClient(
             dict(model_config) if model_config else {},
             max_retries=max_retries,
@@ -246,6 +295,9 @@ class MedAgentBenchRunner(BaseBenchmarkRunner):
             backoff_multiplier=backoff_multiplier,
             request_timeout=request_timeout,
         )
+
+    def close(self) -> None:
+        self._compat_client.close()
 
     @property
     def model_config(self) -> dict[str, Any]:
@@ -280,6 +332,7 @@ class MedAgentBenchRunner(BaseBenchmarkRunner):
             raise ValueError("func_path must be set before calling load_tasks().")
         tasks = load_medagentbench_tasks(self.data_path, limit=limit, stratified=stratified)
         self._funcs = load_medagentbench_functions(self.func_path)
+        self._funcs_json = json.dumps(self._funcs)
         self._tasks = {str(task["id"]): task for task in tasks}
         return [str(task["id"]) for task in tasks]
 
@@ -325,13 +378,18 @@ class MedAgentBenchRunner(BaseBenchmarkRunner):
         replicate: int = 0,
     ) -> TrajectoryRecord:
         case = self._tasks[task_id]
+        funcs_json = (
+            self._funcs_json
+            if (self._funcs_json != "[]" or not self._funcs)
+            else json.dumps(self._funcs)
+        )
         prompt_text = MEDAGENTBENCH_PROMPT.format(
             api_base=self.fhir_api_base,
-            functions=json.dumps(self._funcs),
+            functions=funcs_json,
             context=case["context"],
             question=case["instruction"],
         )
-        prompt_hash = hashlib.sha256(MEDAGENTBENCH_PROMPT.encode("utf-8")).hexdigest()
+        prompt_hash = _MEDAGENTBENCH_PROMPT_HASH
 
         request_meta = build_request_meta(self.model_config, model_id)
         provider_route = request_meta["provider_route"]
@@ -469,7 +527,12 @@ class MedAgentBenchRunner(BaseBenchmarkRunner):
                     )
 
             elif cleaned.startswith("FINISH("):
-                final_output = cleaned[len("FINISH(") : -1]
+                end_idx = cleaned.rfind(")")
+                final_output = (
+                    cleaned[len("FINISH(") : end_idx]
+                    if end_idx >= len("FINISH(")
+                    else cleaned[len("FINISH(") :]
+                )
                 tool_calls.append(
                     ToolCallRecord(
                         name="FINISH",

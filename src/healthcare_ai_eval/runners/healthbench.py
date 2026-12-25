@@ -54,6 +54,7 @@ class HealthBenchRunner(BaseBenchmarkRunner):
 
     benchmark_name = "healthbench_professional"
     dua_restricted = False
+    allow_concurrent_tasks = True
 
     def __init__(
         self,
@@ -63,12 +64,15 @@ class HealthBenchRunner(BaseBenchmarkRunner):
         model_config: Mapping[str, Any] | None = None,
         chat_fn: ChatFn | None = None,
         trace_sink: TraceSink | None = None,
+        budget_guard: Any | None = None,
         max_retries: int = 3,
         initial_backoff_seconds: float = 2.0,
         backoff_multiplier: float = 2.0,
-        request_timeout: float = 180.0,
+        request_timeout: float = 300.0,
     ) -> None:
-        super().__init__(runs_dir=runs_dir, trace_sink=trace_sink)
+        super().__init__(
+            runs_dir=runs_dir, trace_sink=trace_sink, budget_guard=budget_guard
+        )
         self.dataset_path = dataset_path
         self.chat_fn = chat_fn
         self._tasks: dict[str, dict[str, Any]] = {}
@@ -79,6 +83,9 @@ class HealthBenchRunner(BaseBenchmarkRunner):
             backoff_multiplier=backoff_multiplier,
             request_timeout=request_timeout,
         )
+
+    def close(self) -> None:
+        self._compat_client.close()
 
     @property
     def model_config(self) -> dict[str, Any]:

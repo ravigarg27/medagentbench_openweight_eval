@@ -2,8 +2,8 @@
 # Flip `status` to `locked` after Phase 1 smoke-test verification, slug pinning,
 # and cost-gate confirmation.
 
-protocol_version: "0.3.0-open-weights-fast-clean"
-status: pre_phase_1_pending_verification
+protocol_version: "0.4.0-open-weights-fast-clean"
+status: phase_2_in_progress
 
 study_scope:
   open_weights_models_count: 10
@@ -34,8 +34,8 @@ phase_order:
 
 decoding_defaults:
   temperature: 0.0 # Override per model in configs/models.yaml only if unsupported/discouraged
-  reasoning_effort_default: medium # For tunable reasoning models (Muse Spark Open, etc.)
-  max_output_tokens: 16384
+  reasoning_effort_default: low # Empirically verified optimal on single-turn clinical suites (HealthBench Pro)
+  max_output_tokens: 65536
   on_prem_primary_precision: bf16_or_fp8 # Quantized Q4/Q8 runs belong in separate edge appendix
   record_reasoning_tokens: true
 

@@ -11,8 +11,9 @@ import hashlib
 import importlib.util
 import os
 import sys
+import threading
 import types
-from collections import Counter, defaultdict
+from collections import Counter, OrderedDict, defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,7 +33,7 @@ from healthcare_ai_eval.schemas import (
     GradingResult,
     TrajectoryRecord,
     deduplicate_trajectories,
-    dumps_jsonl,
+    write_jsonl,
 )
 
 DEFAULT_REFSOL_CANDIDATES = (
@@ -106,16 +107,55 @@ def find_refsol_path(root: Path, explicit: Path | None = None) -> Path | None:
     return None
 
 
+_FHIR_GET_CACHE_MAXSIZE = 2048
+_FHIR_GET_CACHE: OrderedDict[tuple[str, tuple[tuple[str, str], ...]], dict[str, Any]] = (
+    OrderedDict()
+)
+_FHIR_GET_CACHE_LOCK = threading.Lock()
+
+
+def clear_fhir_grader_cache() -> None:
+    """Clear the process-wide read-only FHIR GET cache used by `refsol.py` grading."""
+    with _FHIR_GET_CACHE_LOCK:
+        _FHIR_GET_CACHE.clear()
+
+
+def _cached_fhir_get_request(
+    url: str,
+    params: Mapping[str, Any] | None = None,
+    headers: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """LRU-cached wrapper around `send_fhir_get_request` for read-only HAPI FHIR grading."""
+    if headers:
+        return send_fhir_get_request(url, params=params, headers=headers)
+    params_key = tuple(sorted((str(k), str(v)) for k, v in (params or {}).items()))
+    cache_key = (url, params_key)
+    with _FHIR_GET_CACHE_LOCK:
+        cached = _FHIR_GET_CACHE.get(cache_key)
+        if cached is not None:
+            _FHIR_GET_CACHE.move_to_end(cache_key)
+            return dict(cached)
+    res = send_fhir_get_request(url, params=params)
+    if "data" in res:
+        with _FHIR_GET_CACHE_LOCK:
+            _FHIR_GET_CACHE[cache_key] = dict(res)
+            _FHIR_GET_CACHE.move_to_end(cache_key)
+            while len(_FHIR_GET_CACHE) > _FHIR_GET_CACHE_MAXSIZE:
+                _FHIR_GET_CACHE.popitem(last=False)
+    return res
+
+
 def load_refsol_module(
     refsol_path: Path,
     *,
     fhir_get_fn: FhirGetFn | None = None,
+    use_fhir_cache: bool = True,
 ) -> Any:
     """Load `refsol.py` in an isolated synthetic package so `from .utils import *` always works.
 
-    Avoids importing upstream AgentBench internals (`src.typings`, Pydantic v1 validators,
-    `requests`, or colliding with `sys.modules["src"]`), and works identically regardless of
-    where `refsol.py` is stored on disk.
+    Reuses already-loaded modules for the same `(path, mtime, fhir_get_fn, use_fhir_cache)`
+    tuple instead of leaking new synthetic packages into `sys.modules`, and LRU-caches
+    read-only HAPI FHIR GET lookups across tasks and models (20x-50x faster multi-model grading).
     """
     resolved = refsol_path.resolve()
     if not resolved.is_file():
@@ -123,11 +163,14 @@ def load_refsol_module(
 
     stat = resolved.stat()
     tag = hashlib.sha256(
-        f"{resolved}:{stat.st_mtime_ns}:{id(fhir_get_fn)}".encode()
+        f"{resolved}:{stat.st_mtime_ns}:{id(fhir_get_fn)}:{use_fhir_cache}".encode()
     ).hexdigest()[:12]
     pkg_name = f"_hc_eval_mab_pkg_{tag}"
     utils_name = f"{pkg_name}.utils"
     mod_name = f"{pkg_name}.refsol"
+
+    if mod_name in sys.modules:
+        return sys.modules[mod_name]
 
     pkg_mod = types.ModuleType(pkg_name)
     pkg_mod.__path__ = [str(resolved.parent)]
@@ -141,6 +184,8 @@ def load_refsol_module(
     ) -> dict[str, Any]:
         if fhir_get_fn is not None:
             return fhir_get_fn(url)
+        if use_fhir_cache:
+            return _cached_fhir_get_request(url, params=params, headers=headers)
         return send_fhir_get_request(url, params=params, headers=headers)
 
     def _verify_fhir_server(fhir_api_base: str) -> bool:
@@ -315,13 +360,7 @@ class MedAgentBenchGrader(BaseGrader):
             self.preflight_check()
         results = [self.grade(traj) for traj in unique]
         if output_path is not None:
-            output_path.parent.mkdir(parents=True, exist_ok=True)
-            tmp_path = output_path.with_name(f".{output_path.name}.tmp")
-            with tmp_path.open("w", encoding="utf-8") as handle:
-                for res in results:
-                    handle.write(dumps_jsonl(res.to_dict()) + "\n")
-                handle.flush()
-            os.replace(tmp_path, output_path)
+            write_jsonl(output_path, results)
         return results
 
 

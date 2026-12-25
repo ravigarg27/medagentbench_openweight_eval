@@ -1,6 +1,25 @@
 """Decoupled benchmark graders."""
 
 from healthcare_ai_eval.graders.base import BaseGrader
+from healthcare_ai_eval.graders.healthbench import (
+    DEFAULT_GOOGLE_HEALTHBENCH_JUDGE_MODEL,
+    DEFAULT_HEALTHBENCH_DATASET,
+    DEFAULT_HEALTHBENCH_JUDGE_MODEL,
+    HEALTHBENCH_LENGTH_ADJUSTMENT_CENTER,
+    HEALTHBENCH_LENGTH_ADJUSTMENT_PENALTY_PER_500_CHARS,
+    HealthBenchGrader,
+    calculate_healthbench_score,
+    calculate_length_adjusted_score,
+    collect_google_batch,
+    collect_openai_batch,
+    compute_clipped_bootstrap_stats,
+    detect_refusal,
+    estimate_judge_cost_usd,
+    parse_judge_json,
+    submit_google_batch,
+    submit_openai_batch,
+    summarize_healthbench_grades,
+)
 from healthcare_ai_eval.graders.medagentbench import (
     MedAgentBenchGrader,
     MedAgentBenchHistoryItem,
@@ -12,10 +31,27 @@ from healthcare_ai_eval.graders.medagentbench import (
 
 __all__ = [
     "BaseGrader",
+    "DEFAULT_GOOGLE_HEALTHBENCH_JUDGE_MODEL",
+    "DEFAULT_HEALTHBENCH_DATASET",
+    "DEFAULT_HEALTHBENCH_JUDGE_MODEL",
+    "HEALTHBENCH_LENGTH_ADJUSTMENT_CENTER",
+    "HEALTHBENCH_LENGTH_ADJUSTMENT_PENALTY_PER_500_CHARS",
+    "HealthBenchGrader",
     "MedAgentBenchGrader",
     "MedAgentBenchHistoryItem",
     "MedAgentBenchTaskOutput",
+    "calculate_healthbench_score",
+    "calculate_length_adjusted_score",
+    "collect_google_batch",
+    "collect_openai_batch",
+    "compute_clipped_bootstrap_stats",
+    "detect_refusal",
+    "estimate_judge_cost_usd",
     "extract_medagentbench_outcome",
     "find_refsol_path",
+    "parse_judge_json",
+    "submit_google_batch",
+    "submit_openai_batch",
+    "summarize_healthbench_grades",
     "summarize_medagentbench_grades",
 ]

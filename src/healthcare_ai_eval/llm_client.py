@@ -1,17 +1,31 @@
-"""Shared OpenAI-compatible model routing, ZDR payload, retry, and cost helpers."""
+"""Shared OpenAI-compatible model routing, ZDR payload, retry, budget guard, and cost helpers."""
 
 from __future__ import annotations
 
 import copy
+import email.utils
 import os
+import random
+import threading
 import time
 from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 ChatResult = dict[str, Any]
 ChatFn = Callable[[list[dict[str, str]], dict[str, Any]], ChatResult]
 RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
+
+
+class EmptyLengthLimitError(ValueError):
+    """Non-retryable error raised when a model hits max_output_tokens with empty visible content."""
+
+
+class BudgetLimitExceededError(RuntimeError):
+    """Raised when a configured provider spend/window guard is reached (aborts run cleanly)."""
+
+    abort_run = True
 
 
 def load_model_config(models_yaml: Path, model_id: str) -> dict[str, Any]:
@@ -74,6 +88,93 @@ def get_field(obj: Any, key: str, default: Any = None) -> Any:
         return default
     val = obj.get(key, default) if isinstance(obj, Mapping) else getattr(obj, key, default)
     return default if val is None else val
+
+
+def parse_retry_after(headers: Any, *, max_wait: float = 120.0) -> float | None:
+    """Parse HTTP `Retry-After` header (numeric seconds or RFC 7231 HTTP-date)."""
+    if headers is None:
+        return None
+    raw_ra = headers.get("retry-after") or headers.get("Retry-After")
+    if raw_ra is None:
+        return None
+    text = str(raw_ra).strip()
+    if not text:
+        return None
+    try:
+        return min(max(float(text), 0.0) + 1.0, max_wait)
+    except ValueError:
+        pass
+    try:
+        dt = email.utils.parsedate_to_datetime(text)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        delta = (dt - datetime.now(UTC)).total_seconds()
+        return min(max(delta, 0.0) + 1.0, max_wait)
+    except (TypeError, ValueError):
+        return None
+
+
+def compute_retry_delay(
+    attempt: int,
+    *,
+    status_code: int | None = None,
+    headers: Any = None,
+    initial_backoff_seconds: float = 2.0,
+    backoff_multiplier: float = 2.0,
+    jitter: bool = True,
+) -> float:
+    """Compute exponential backoff delay with optional jitter and 429 `Retry-After` support."""
+    if initial_backoff_seconds <= 0:
+        return 0.0
+    wait = initial_backoff_seconds * (backoff_multiplier**attempt)
+    if status_code == 429:
+        retry_after = parse_retry_after(headers)
+        if retry_after is not None:
+            # Never sleep less than server-requested Retry-After; add small positive jitter.
+            if jitter:
+                retry_after += random.uniform(0.0, 2.0)
+            return min(retry_after, 150.0)
+        wait = max(wait, 15.0 * (backoff_multiplier**attempt))
+    if jitter and wait > 0:
+        # Spread concurrent workers across [0.75x, 1.25x] to prevent lockstep 429 stampedes.
+        wait *= random.uniform(0.75, 1.25)
+    return min(wait, 150.0)
+
+
+def extract_chat_usage(response: Any) -> dict[str, Any]:
+    """Extract normalized token counts (incl. Gemini thinking tokens) & gateway cost."""
+    usage = getattr(response, "usage", None)
+    in_tok = int(get_field(usage, "prompt_tokens", 0))
+    out_tok = int(get_field(usage, "completion_tokens", 0))
+    total_tok = int(get_field(usage, "total_tokens", 0))
+    prompt_details = get_field(usage, "prompt_tokens_details", None)
+    cached_in_tok = int(get_field(prompt_details, "cached_tokens", 0))
+    details = get_field(usage, "completion_tokens_details", None)
+    reas_tok = int(get_field(details, "reasoning_tokens", 0))
+    if reas_tok == 0 and total_tok > in_tok + out_tok:
+        # Google Gemini's OpenAI-compatible endpoint omits completion_tokens_details and
+        # reports hidden thinking tokens only inside total_tokens.
+        reas_tok = total_tok - in_tok - out_tok
+        out_tok += reas_tok
+
+    usage_cost = get_field(usage, "cost", None)
+    if usage_cost is None:
+        usage_cost = get_field(usage, "total_cost", None)
+    if usage_cost is None:
+        usage_extra = getattr(usage, "model_extra", None) or {}
+        usage_cost = usage_extra.get("cost")
+        if usage_cost is None:
+            usage_cost = usage_extra.get("total_cost")
+
+    out: dict[str, Any] = {
+        "input_tokens": in_tok,
+        "cached_input_tokens": cached_in_tok,
+        "output_tokens": out_tok,
+        "reasoning_tokens": reas_tok,
+    }
+    if usage_cost is not None:
+        out["estimated_cost_usd"] = float(usage_cost)
+    return out
 
 
 def estimate_cost_usd(
@@ -183,8 +284,105 @@ def build_request_meta(model_config: Mapping[str, Any], model_id: str) -> dict[s
     }
 
 
+def build_http_timeout(request_timeout: float) -> Any:
+    """Construct split connect/read/write/pool `httpx.Timeout` when httpx is installed."""
+    try:
+        import httpx
+
+        return httpx.Timeout(
+            timeout=request_timeout,
+            connect=min(15.0, request_timeout),
+            write=min(30.0, request_timeout),
+            pool=min(30.0, request_timeout),
+        )
+    except ImportError:
+        return request_timeout
+
+
+def fetch_vercel_credits(
+    *,
+    api_key: str | None = None,
+    base_url: str | None = None,
+    timeout: float = 10.0,
+) -> dict[str, Any]:
+    """Query Vercel AI Gateway `/v1/credits` for PAYG balance and Token Pass window usage."""
+    import httpx
+
+    key = api_key or os.environ.get("VERCEL_AI_GATEWAY_API_KEY")
+    if not key:
+        raise OSError("VERCEL_AI_GATEWAY_API_KEY is required to check Vercel credits.")
+    root = (
+        base_url
+        or os.environ.get("VERCEL_AI_GATEWAY_BASE_URL")
+        or "https://ai-gateway.vercel.sh/v1"
+    ).rstrip("/")
+    resp = httpx.get(
+        f"{root}/credits",
+        headers={"Authorization": f"Bearer {key}"},
+        timeout=timeout,
+    )
+    resp.raise_for_status()
+    return dict(resp.json())
+
+
+class VercelBudgetGuard:
+    """Proactive guard that pauses Vercel Token Pass runs before spilling onto PAYG."""
+
+    def __init__(
+        self,
+        *,
+        max_window_spend_usd: float | None = None,
+        min_payg_balance_usd: float | None = None,
+        check_every_tasks: int = 5,
+        credits_fn: Callable[[], Mapping[str, Any]] | None = None,
+    ) -> None:
+        if max_window_spend_usd is not None and max_window_spend_usd <= 0:
+            raise ValueError(
+                f"max_window_spend_usd must be > 0, got {max_window_spend_usd}"
+            )
+        if check_every_tasks < 1:
+            raise ValueError(f"check_every_tasks must be >= 1, got {check_every_tasks}")
+        self.max_window_spend_usd = max_window_spend_usd
+        self.min_payg_balance_usd = min_payg_balance_usd
+        self.check_every_tasks = check_every_tasks
+        self._credits_fn = credits_fn or fetch_vercel_credits
+        self._completed_since_check = 0
+        self._lock = threading.Lock()
+
+    def check(self, *, force: bool = False) -> None:
+        """Check current Vercel Token Pass window / balance; raise BudgetLimitExceededError."""
+        with self._lock:
+            if not force:
+                self._completed_since_check += 1
+                if self._completed_since_check < self.check_every_tasks:
+                    return
+                self._completed_since_check = 0
+
+        data = self._credits_fn()
+        if self.max_window_spend_usd is not None:
+            token_pass = data.get("token_pass") or {}
+            window = token_pass.get("window") or {}
+            raw_used = window.get("used")
+            if raw_used is not None:
+                used = float(raw_used)
+                resets_at = window.get("resets_at") or "unknown"
+                if used >= self.max_window_spend_usd:
+                    raise BudgetLimitExceededError(
+                        f"Paused proactively: Vercel Token Pass 5h window reached "
+                        f"${used:.4f} (guard cap ${self.max_window_spend_usd:.2f}, "
+                        f"resets_at={resets_at}). Re-run with --resume after reset."
+                    )
+        if self.min_payg_balance_usd is not None and data.get("balance") is not None:
+            balance = float(data["balance"])
+            if balance <= self.min_payg_balance_usd:
+                raise BudgetLimitExceededError(
+                    f"Paused proactively: Vercel PAYG balance is ${balance:.4f} "
+                    f"(guard floor ${self.min_payg_balance_usd:.2f})."
+                )
+
+
 class OpenAICompatChatClient:
-    """Reusable OpenAI-compatible chat client with explicit retries, timeout & reasoning parsing."""
+    """Thread-safe OpenAI-compatible chat client with retries, timeouts & reasoning parsing."""
 
     def __init__(
         self,
@@ -194,7 +392,7 @@ class OpenAICompatChatClient:
         initial_backoff_seconds: float = 2.0,
         backoff_multiplier: float = 2.0,
         request_timeout: float = 180.0,
-        default_max_output_tokens: int = 16384,
+        default_max_output_tokens: int = 65536,
     ) -> None:
         self.model_config = dict(model_config)
         self.max_retries = max_retries
@@ -203,26 +401,41 @@ class OpenAICompatChatClient:
         self.request_timeout = request_timeout
         self.default_max_output_tokens = default_max_output_tokens
         self._client: Any | None = None
+        self._client_lock = threading.Lock()
 
     def get_client(self) -> Any:
         if self._client is not None:
             return self._client
-        import openai
+        with self._client_lock:
+            if self._client is not None:
+                return self._client
+            import openai
 
-        api_key_env = self.model_config.get("api_key_env")
-        api_key = os.environ.get(str(api_key_env)) if api_key_env else "local-unused"
-        base_url_env = self.model_config.get("base_url_env")
-        base_url = os.environ.get(str(base_url_env)) if base_url_env else None
-        if not base_url:
-            raise OSError(f"Missing base URL for {self.model_config.get('id')!r}.")
+            api_key_env = self.model_config.get("api_key_env")
+            api_key = os.environ.get(str(api_key_env)) if api_key_env else "local-unused"
+            base_url_env = self.model_config.get("base_url_env")
+            base_url = os.environ.get(str(base_url_env)) if base_url_env else None
+            if not base_url:
+                raise OSError(f"Missing base URL for {self.model_config.get('id')!r}.")
 
-        self._client = openai.OpenAI(
-            api_key=api_key,
-            base_url=base_url,
-            max_retries=0,
-            timeout=self.request_timeout,
-        )
-        return self._client
+            self._client = openai.OpenAI(
+                api_key=api_key,
+                base_url=base_url,
+                max_retries=0,
+                timeout=build_http_timeout(self.request_timeout),
+            )
+            return self._client
+
+    def close(self) -> None:
+        """Close the underlying HTTP client pool if initialized."""
+        with self._client_lock:
+            client = self._client
+            self._client = None
+        if client is not None and hasattr(client, "close"):
+            try:
+                client.close()
+            except Exception:
+                pass
 
     def call(
         self,
@@ -236,10 +449,13 @@ class OpenAICompatChatClient:
         kwargs: dict[str, Any] = {
             "model": request_meta["wire_model"],
             "messages": messages,
-            "max_completion_tokens": decoding.get(
-                "max_output_tokens", self.default_max_output_tokens
-            ),
         }
+        if "max_output_tokens" in decoding:
+            max_out = decoding["max_output_tokens"]
+        else:
+            max_out = self.default_max_output_tokens
+        if max_out is not None:
+            kwargs["max_completion_tokens"] = int(max_out)
         temperature = decoding.get("temperature")
         if temperature is not None:
             kwargs["temperature"] = temperature
@@ -266,71 +482,54 @@ class OpenAICompatChatClient:
                 msg = choice.message
                 finish_reason = getattr(choice, "finish_reason", None)
                 if msg.content is None or not msg.content.strip():
+                    if finish_reason == "length":
+                        # Deterministic reasoning-loop truncation: never retry 4x at temp=0!
+                        raise EmptyLengthLimitError(
+                            "API returned empty content (finish_reason='length')."
+                        )
                     raise ValueError(
                         f"API returned empty content (finish_reason={finish_reason!r})."
                     )
                 break
+            except EmptyLengthLimitError:
+                raise
             except openai.APIStatusError as exc:
                 if exc.status_code in RETRYABLE_STATUS_CODES and attempt < self.max_retries:
-                    wait = self.initial_backoff_seconds * (self.backoff_multiplier**attempt)
-                    if exc.status_code == 429 and self.initial_backoff_seconds > 0:
-                        retry_after = None
-                        resp_obj = getattr(exc, "response", None)
-                        headers = getattr(resp_obj, "headers", None)
-                        if headers is not None:
-                            raw_ra = headers.get("retry-after")
-                            if raw_ra is not None:
-                                try:
-                                    retry_after = min(float(raw_ra) + 1.0, 120.0)
-                                except (TypeError, ValueError):
-                                    retry_after = None
-                        wait = (
-                            retry_after
-                            if retry_after is not None
-                            else max(wait, 15.0 * (self.backoff_multiplier**attempt))
-                        )
-                    time.sleep(wait)
+                    resp_obj = getattr(exc, "response", None)
+                    wait = compute_retry_delay(
+                        attempt,
+                        status_code=exc.status_code,
+                        headers=getattr(resp_obj, "headers", None),
+                        initial_backoff_seconds=self.initial_backoff_seconds,
+                        backoff_multiplier=self.backoff_multiplier,
+                    )
+                    if wait > 0:
+                        time.sleep(wait)
                     continue
                 raise
             except (openai.APIConnectionError, openai.APITimeoutError, ValueError):
                 if attempt < self.max_retries:
-                    wait = self.initial_backoff_seconds * (self.backoff_multiplier**attempt)
-                    time.sleep(wait)
+                    wait = compute_retry_delay(
+                        attempt,
+                        initial_backoff_seconds=self.initial_backoff_seconds,
+                        backoff_multiplier=self.backoff_multiplier,
+                    )
+                    if wait > 0:
+                        time.sleep(wait)
                     continue
                 raise
 
         assert response is not None and choice is not None and msg is not None
-        usage = getattr(response, "usage", None)
-        in_tok = int(get_field(usage, "prompt_tokens", 0))
-        out_tok = int(get_field(usage, "completion_tokens", 0))
-        total_tok = int(get_field(usage, "total_tokens", 0))
-        prompt_details = get_field(usage, "prompt_tokens_details", None)
-        cached_in_tok = int(get_field(prompt_details, "cached_tokens", 0))
-        details = get_field(usage, "completion_tokens_details", None)
-        reas_tok = int(get_field(details, "reasoning_tokens", 0))
-        if reas_tok == 0 and total_tok > in_tok + out_tok:
-            # Google Gemini's OpenAI-compatible endpoint omits completion_tokens_details and
-            # reports hidden thinking tokens only inside total_tokens.
-            reas_tok = total_tok - in_tok - out_tok
-            out_tok += reas_tok
-        usage_cost = get_field(usage, "cost", None)
-        if usage_cost is None:
-            usage_cost = get_field(usage, "total_cost", None)
-        if usage_cost is None:
-            usage_extra = getattr(usage, "model_extra", None) or {}
-            usage_cost = usage_extra.get("cost")
-            if usage_cost is None:
-                usage_cost = usage_extra.get("total_cost")
-
+        usage_info = extract_chat_usage(response)
         out: ChatResult = {
             "content": msg.content,
             "reasoning_content": extract_reasoning_text(msg),
-            "input_tokens": in_tok,
-            "cached_input_tokens": cached_in_tok,
-            "output_tokens": out_tok,
-            "reasoning_tokens": reas_tok,
+            "input_tokens": usage_info["input_tokens"],
+            "cached_input_tokens": usage_info["cached_input_tokens"],
+            "output_tokens": usage_info["output_tokens"],
+            "reasoning_tokens": usage_info["reasoning_tokens"],
             "latency_ms": latency_ms,
         }
-        if usage_cost is not None:
-            out["estimated_cost_usd"] = float(usage_cost)
+        if "estimated_cost_usd" in usage_info:
+            out["estimated_cost_usd"] = usage_info["estimated_cost_usd"]
         return out

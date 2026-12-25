@@ -10,6 +10,21 @@ from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 
+from healthcare_ai_eval.graders.healthbench import (
+    DEFAULT_GOOGLE_HEALTHBENCH_JUDGE_MODEL,
+    DEFAULT_HEALTHBENCH_DATASET,
+    DEFAULT_HEALTHBENCH_JUDGE_MODEL,
+    DEFAULT_HEALTHBENCH_JUDGE_REASONING_EFFORT,
+    DEFAULT_VERCEL_HEALTHBENCH_JUDGE_MODEL,
+    HEALTHBENCH_LENGTH_ADJUSTMENT_CENTER,
+    HEALTHBENCH_LENGTH_ADJUSTMENT_PENALTY_PER_500_CHARS,
+    HealthBenchGrader,
+    collect_google_batch,
+    collect_openai_batch,
+    submit_google_batch,
+    submit_openai_batch,
+    summarize_healthbench_grades,
+)
 from healthcare_ai_eval.graders.medagentbench import (
     REFSOL_DOWNLOAD_HINT,
     MedAgentBenchGrader,
@@ -21,6 +36,7 @@ from healthcare_ai_eval.healthbench_adapter import (
     load_healthbench_professional,
 )
 from healthcare_ai_eval.llm_client import (
+    VercelBudgetGuard,
     build_extra_body,
     load_model_config,
     strip_route_prefix,
@@ -133,7 +149,10 @@ def _cmd_status(root: Path) -> int:
     if missing:
         print(f"\nStatus: {missing} scaffold item(s) missing.")
         return 1
-    print("\nStatus: Scaffold complete. Next: Phase 1A MedAgentBench smoke test.")
+    print(
+        "\nStatus: Scaffold complete. "
+        "Use `hc-eval run` / `hc-eval grade` to execute evaluations."
+    )
     return 0
 
 
@@ -183,7 +202,8 @@ def _print_common_plan(
     print(f"  Model ID:      {model_id}")
     print(f"  Provider:      {model_cfg.get('provider')} ({model_cfg.get('billing_bucket')})")
     print(f"  Wire model:    {wire_model}")
-    print(f"  Reasoning:     {reasoning_effort or 'default'}")
+    max_out = decoding.get("max_output_tokens", 65536)
+    print(f"  Reasoning:     {reasoning_effort or 'default'} | max_output_tokens={max_out}")
     print(f"  ZDR mode:      {model_cfg.get('zdr_mode')} | extra_body={extra_body}")
     print(f"  Env key ({api_key_env}): {'OK' if key_ok else 'MISSING'}")
     print(f"  Env URL ({base_url_env}): {'OK' if url_ok else 'MISSING'}")
@@ -193,16 +213,62 @@ def _build_langfuse_sink(
     args: argparse.Namespace,
     *,
     dua_restricted: bool = False,
+    flush_each: bool = True,
 ) -> LangfuseTraceSink | None:
     """Create a LangfuseTraceSink when `--langfuse` is requested, enforcing DUA localhost rules."""
     if not getattr(args, "langfuse", False):
         return None
-    sink = LangfuseTraceSink(host=getattr(args, "langfuse_host", None))
+    sink = LangfuseTraceSink(
+        host=getattr(args, "langfuse_host", None),
+        flush_each=flush_each,
+    )
     if dua_restricted:
         from healthcare_ai_eval.tracing import validate_local_host
 
         validate_local_host(sink.host, dua_restricted=True)
     return sink
+
+
+def _build_budget_guard(
+    args: argparse.Namespace,
+    model_cfg: dict,
+) -> VercelBudgetGuard | None:
+    """Create a proactive Vercel Token Pass window guard when `--vercel-window-cap` is set."""
+    cap = getattr(args, "vercel_window_cap", None)
+    if cap is None:
+        return None
+    if model_cfg.get("provider") != "vercel_ai_gateway":
+        return None
+    return VercelBudgetGuard(max_window_spend_usd=float(cap))
+
+
+def _mirror_grades_to_langfuse(
+    args: argparse.Namespace,
+    raw_trajectories: Sequence,
+    results: Sequence,
+) -> int:
+    """Mirror computed grades to Langfuse with batched flushing (`flush_each=False`)."""
+    any_dua = any(t.dua_restricted for t in raw_trajectories)
+    trace_sink = _build_langfuse_sink(args, dua_restricted=any_dua, flush_each=False)
+    if trace_sink is None:
+        return 0
+    if not verify_langfuse_server(trace_sink.host, timeout=2.0):
+        print(
+            f"Error: --langfuse requested but Langfuse is unreachable at {trace_sink.host}. "
+            "Start it with `uvx langfuse-lite serve` or omit `--langfuse`.",
+            file=sys.stderr,
+        )
+        return 1
+    dua_by_id = {t.trace_id: t.dua_restricted for t in raw_trajectories}
+    try:
+        for res in results:
+            trace_sink.record_grade(
+                res, dua_restricted=dua_by_id.get(res.trace_id, any_dua)
+            )
+    finally:
+        trace_sink.shutdown()
+    print(f"Mirrored {len(results)} grade score(s) to Langfuse -> {trace_sink.host}")
+    return 0
 
 
 def _run_medagentbench(
@@ -251,7 +317,10 @@ def _run_medagentbench(
     print(f"  FHIR funcs:    {len(funcs)} endpoint(s) ({func_path.name})")
     print(f"  FHIR URL:      {fhir_url}")
     print(f"  refsol.py:     {'OK' if refsol_path else 'MISSING (needed for grading)'}")
-    trace_sink = _build_langfuse_sink(args, dua_restricted=False)
+    workers = getattr(args, "workers", 1)
+    trace_sink = _build_langfuse_sink(
+        args, dua_restricted=False, flush_each=(workers == 1)
+    )
     lf_ok = True
     if trace_sink is not None:
         lf_ok = verify_langfuse_server(trace_sink.host, timeout=2.0)
@@ -274,6 +343,7 @@ def _run_medagentbench(
         )
         return 1
 
+    budget_guard = _build_budget_guard(args, model_cfg)
     runner = MedAgentBenchRunner(
         runs_dir=root / "runs",
         data_path=data_path,
@@ -281,6 +351,7 @@ def _run_medagentbench(
         fhir_api_base=fhir_url,
         model_config=model_cfg,
         trace_sink=trace_sink,
+        budget_guard=budget_guard,
     )
     task_ids = runner.load_tasks(limit=limit, stratified=stratified)
     try:
@@ -291,8 +362,10 @@ def _run_medagentbench(
             replicates=1,
             zdr_verified=bool(model_cfg.get("zdr_verified", False)),
             resume=resume,
+            workers=workers,
         )
     finally:
+        runner.close()
         if trace_sink is not None:
             trace_sink.shutdown()
     out_jsonl = runner.checkpoint_path(run_id, args.model)
@@ -333,8 +406,14 @@ def _run_healthbench(
         model_id=args.model,
         model_cfg=model_cfg,
     )
-    print(f"  Tasks loaded:  {len(rows)} ({total_rubrics} total rubric items)")
-    trace_sink = _build_langfuse_sink(args, dua_restricted=False)
+    workers = getattr(args, "workers", 1)
+    print(
+        f"  Tasks loaded:  {len(rows)} ({total_rubrics} total rubric items) "
+        f"| workers={workers}"
+    )
+    trace_sink = _build_langfuse_sink(
+        args, dua_restricted=False, flush_each=(workers == 1)
+    )
     lf_ok = True
     if trace_sink is not None:
         lf_ok = verify_langfuse_server(trace_sink.host, timeout=2.0)
@@ -355,11 +434,13 @@ def _run_healthbench(
         )
         return 1
 
+    budget_guard = _build_budget_guard(args, model_cfg)
     runner = HealthBenchRunner(
         runs_dir=root / "runs",
         dataset_path=dataset_path,
         model_config=model_cfg,
         trace_sink=trace_sink,
+        budget_guard=budget_guard,
     )
     task_ids = runner.load_tasks(limit=limit)
     try:
@@ -370,8 +451,10 @@ def _run_healthbench(
             replicates=1,
             zdr_verified=bool(model_cfg.get("zdr_verified", False)),
             resume=resume,
+            workers=workers,
         )
     finally:
+        runner.close()
         if trace_sink is not None:
             trace_sink.shutdown()
     out_jsonl = runner.checkpoint_path(run_id, args.model)
@@ -388,6 +471,28 @@ def _run_healthbench(
     return 0
 
 
+def _apply_decoding_overrides(
+    model_cfg: dict, args: argparse.Namespace
+) -> dict:
+    """Return a copy of `model_cfg` with any CLI decoding overrides applied."""
+    updated = dict(model_cfg)
+    decoding = dict(updated.get("decoding") or {})
+    effort = getattr(args, "reasoning_effort", None)
+    if effort is not None:
+        decoding["reasoning_effort"] = None if effort == "none" else effort
+    max_out = getattr(args, "max_output_tokens", None)
+    if max_out is not None:
+        if max_out.lower() == "none":
+            decoding["max_output_tokens"] = None
+        else:
+            parsed = int(max_out)
+            if parsed < 1:
+                raise ValueError(f"--max-output-tokens must be >= 1 or 'none', got {max_out!r}")
+            decoding["max_output_tokens"] = parsed
+    updated["decoding"] = decoding
+    return updated
+
+
 def _cmd_smoke_test(args: argparse.Namespace) -> int:
     root = args.root.resolve()
     _load_env_file(root)
@@ -400,7 +505,9 @@ def _cmd_smoke_test(args: argparse.Namespace) -> int:
             "PhysicianBench requires OrbStack/Docker + Redivis `fhir-full:v1` + ZDR verification.",
         )
 
-    model_cfg = load_model_config(root / "configs" / "models.yaml", args.model)
+    model_cfg = _apply_decoding_overrides(
+        load_model_config(root / "configs" / "models.yaml", args.model), args
+    )
     default_run_id = (
         "smoke-mab" if args.benchmark == "medagentbench" else "smoke-hb"
     )
@@ -442,7 +549,9 @@ def _cmd_run(args: argparse.Namespace) -> int:
             "PhysicianBench runner requires Phase 1C setup, ZDR verification & protocol lock.",
         )
 
-    model_cfg = load_model_config(root / "configs" / "models.yaml", args.model)
+    model_cfg = _apply_decoding_overrides(
+        load_model_config(root / "configs" / "models.yaml", args.model), args
+    )
     resume = not args.no_resume
 
     if args.benchmark == "medagentbench":
@@ -469,14 +578,244 @@ def _cmd_run(args: argparse.Namespace) -> int:
     )
 
 
+def _print_healthbench_summary(
+    summary: dict,
+    *,
+    output_path: Path,
+) -> None:
+    print(
+        f"Graded {summary['graded_tasks']}/{summary['total_trajectories']} "
+        f"HealthBench Professional task(s) -> {output_path}"
+    )
+    print(f"  Judge model:         {summary['judge_model']}")
+    print(
+        f"  Raw score (clipped): {summary['raw_score_mean'] * 100:.2f}% "
+        f"(± {summary['raw_score_bootstrap_std'] * 100:.2f}% bootstrap std)"
+    )
+    print(
+        f"  Length-adjusted:     {summary['length_adjusted_score_mean'] * 100:.2f}% "
+        f"(± {summary['length_adjusted_bootstrap_std'] * 100:.2f}% bootstrap std)"
+    )
+    print(
+        f"  Response chars:      mean={summary['mean_response_chars']:.0f}, "
+        f"median={summary['median_response_chars']:.0f}"
+    )
+    print(
+        f"  Refusals detected:   {summary['refusal_count']}/{summary['graded_tasks']} "
+        f"({summary['refusal_rate'] * 100:.1f}%)"
+    )
+    if summary.get("judge_input_tokens") or summary.get("judge_output_tokens"):
+        print(
+            f"  Judge tokens:        in={summary['judge_input_tokens']:,} "
+            f"out={summary['judge_output_tokens']:,} "
+            f"(reasoning={summary['judge_reasoning_tokens']:,}) "
+            f"across {summary['judge_rubric_calls']} rubric call(s)"
+        )
+        if summary.get("judge_sync_cost_usd") is not None:
+            sync_c = summary["judge_sync_cost_usd"]
+            batch_c = summary["judge_batch_cost_usd"]
+            scale = (
+                1135.0 / summary["judge_rubric_calls"]
+                if summary.get("judge_rubric_calls")
+                else 0.0
+            )
+            print(
+                f"  Judge cost (est):    ${sync_c:.4f} sync / ${batch_c:.4f} batch "
+                f"(525-task proj: ${sync_c * scale:.2f} sync / ${batch_c * scale:.2f} batch)"
+            )
+    if summary["error_tasks"]:
+        print(
+            f"  Errored trajectories:{summary['error_tasks']} "
+            f"(full-denom raw={summary['full_denominator_raw_score_mean'] * 100:.2f}%, "
+            f"len_adj={summary['full_denominator_length_adjusted_score_mean'] * 100:.2f}%)"
+        )
+    for axis_label, axis_key in (
+        ("By use_case", "by_use_case"),
+        ("By type", "by_type"),
+        ("By difficulty", "by_difficulty"),
+    ):
+        groups = summary.get(axis_key) or {}
+        if groups:
+            print(f"  {axis_label}:")
+            for k, stats in groups.items():
+                print(
+                    f"    {k:14s} n={stats['n']:3d}  "
+                    f"raw={stats['raw_mean'] * 100:5.1f}%  "
+                    f"len_adj={stats['length_adjusted_mean'] * 100:5.1f}%"
+                )
+
+
+def _grade_healthbench(args: argparse.Namespace, *, root: Path) -> int:
+    input_path = args.input.resolve()
+    if not input_path.is_file():
+        print(f"Error: trajectory JSONL not found: {input_path}", file=sys.stderr)
+        return 1
+
+    dataset_path = (
+        args.dataset.resolve()
+        if args.dataset
+        else root / DEFAULT_HEALTHBENCH_DATASET
+    )
+    output_path = (
+        args.output.resolve()
+        if args.output
+        else input_path.with_suffix(".grades.jsonl")
+    )
+    raw_trajectories = load_jsonl(input_path)
+    wrong_bench = [
+        t.benchmark
+        for t in raw_trajectories
+        if t.benchmark != "healthbench_professional"
+    ]
+    if wrong_bench:
+        print(
+            f"Error: {input_path} contains non-healthbench_professional "
+            f"records ({wrong_bench[0]!r}).",
+            file=sys.stderr,
+        )
+        return 1
+
+    judge_backend = args.judge_backend
+    if args.batch_id and args.batch_id.startswith("batches/") and judge_backend == "openai":
+        judge_backend = "google"
+    if args.judge_model:
+        judge_model = args.judge_model
+    elif judge_backend == "vercel":
+        judge_model = DEFAULT_VERCEL_HEALTHBENCH_JUDGE_MODEL
+    elif judge_backend == "google":
+        judge_model = DEFAULT_GOOGLE_HEALTHBENCH_JUDGE_MODEL
+    else:
+        judge_model = DEFAULT_HEALTHBENCH_JUDGE_MODEL
+    reasoning_effort = (
+        None
+        if args.judge_reasoning_effort == "none"
+        else args.judge_reasoning_effort
+    )
+
+    grader = HealthBenchGrader(
+        dataset_path=dataset_path,
+        judge_backend=judge_backend,
+        judge_model=judge_model,
+        reasoning_effort=reasoning_effort,
+        length_center=args.length_center,
+        length_penalty_per_500_chars=args.length_penalty,
+    )
+
+    batch_jsonl_path = (
+        args.batch_input.resolve()
+        if args.batch_input
+        else input_path.with_suffix(".batch.jsonl")
+    )
+    manifest_path = (
+        args.batch_manifest.resolve()
+        if args.batch_manifest
+        else batch_jsonl_path.with_suffix(".manifest.json")
+    )
+
+    # 1. Batch prepare / submit (OpenAI or Google Gemini Batch API — 50% off)
+    if args.batch_prepare or args.batch_submit:
+        if judge_backend not in ("openai", "google"):
+            print(
+                f"Error: Batch API is only supported for --judge-backend openai or google "
+                f"(got {judge_backend!r}).",
+                file=sys.stderr,
+            )
+            return 1
+        req_count, written_manifest = grader.prepare_batch(
+            raw_trajectories, batch_jsonl_path
+        )
+        backend_label = "Google Gemini" if judge_backend == "google" else "OpenAI"
+        print(
+            f"Prepared {req_count} {backend_label} Batch request(s) -> {batch_jsonl_path} "
+            f"(manifest: {written_manifest})"
+        )
+        if args.batch_prepare and not args.batch_submit:
+            return 0
+        meta_path = batch_jsonl_path.with_suffix(".batch_job.json")
+        if judge_backend == "google":
+            info = submit_google_batch(
+                batch_jsonl_path,
+                judge_model=judge_model,
+                metadata_path=meta_path,
+                display_name=f"hb-{input_path.stem}",
+            )
+        else:
+            info = submit_openai_batch(
+                batch_jsonl_path,
+                metadata_path=meta_path,
+                description=f"HealthBench Professional grading: {input_path.name}",
+            )
+        print(
+            f"Submitted {backend_label} Batch job -> "
+            f"batch_id={info['batch_id']} status={info['status']}"
+        )
+        print(f"Saved batch metadata -> {meta_path}")
+        print(
+            "Collect when ready with:\n"
+            f"  hc-eval grade --benchmark healthbench_professional "
+            f"--input {input_path} --judge-backend {judge_backend} "
+            f"--judge-model {judge_model} --batch-id {info['batch_id']}"
+        )
+        return 0
+
+    # 2. Batch collect (by batch_id) or parse local batch_output
+    batch_output_path = args.batch_output.resolve() if args.batch_output else None
+    if args.batch_id:
+        download_path = batch_output_path or input_path.with_suffix(".batch_output.jsonl")
+        if judge_backend == "google" or args.batch_id.startswith("batches/"):
+            info = collect_google_batch(args.batch_id, download_path)
+        else:
+            info = collect_openai_batch(args.batch_id, download_path)
+        print(
+            f"Batch {info['batch_id']}: status={info['status']} "
+            f"completed={info['completed']}/{info['total']} failed={info['failed']}"
+        )
+        if not info["downloaded"]:
+            print("Batch is not completed yet; re-run the same command later.")
+            return 0
+        batch_output_path = download_path
+
+    if batch_output_path is not None:
+        results, parse_errors = grader.parse_batch_output(
+            raw_trajectories,
+            batch_output_path,
+            manifest_path,
+            output_path=output_path,
+        )
+        if parse_errors:
+            print(
+                f"Warning: {len(parse_errors)} batch item(s) had errors/missing verdicts "
+                f"(first 5: {parse_errors[:5]})",
+                file=sys.stderr,
+            )
+    else:
+        # 3. Direct / synchronous judging
+        results = grader.grade_many(
+            raw_trajectories,
+            output_path=output_path,
+            workers=args.workers,
+            resume=not args.no_resume,
+        )
+
+    summary = summarize_healthbench_grades(raw_trajectories, results)
+
+    if _mirror_grades_to_langfuse(args, raw_trajectories, results) != 0:
+        return 1
+
+    _print_healthbench_summary(summary, output_path=output_path)
+    return 0
+
+
 def _cmd_grade(args: argparse.Namespace) -> int:
     root = args.root.resolve()
     _load_env_file(root)
+    if args.benchmark == "healthbench_professional":
+        return _grade_healthbench(args, root=root)
     if args.benchmark != "medagentbench":
         return _cmd_stub(
             "Phase 3",
             f"Grader for {args.benchmark!r} is not wired into CLI yet. "
-            "MedAgentBench deterministic grading is ready via `--benchmark medagentbench`.",
+            "MedAgentBench and HealthBench Professional graders are ready.",
         )
 
     input_path = args.input.resolve()
@@ -523,25 +862,8 @@ def _cmd_grade(args: argparse.Namespace) -> int:
         return 1
     summary = summarize_medagentbench_grades(raw_trajectories, results)
 
-    any_dua = any(t.dua_restricted for t in raw_trajectories)
-    trace_sink = _build_langfuse_sink(args, dua_restricted=any_dua)
-    if trace_sink is not None:
-        if not verify_langfuse_server(trace_sink.host, timeout=2.0):
-            print(
-                f"Error: --langfuse requested but Langfuse is unreachable at {trace_sink.host}. "
-                "Start it with `uvx langfuse-lite serve` or omit `--langfuse`.",
-                file=sys.stderr,
-            )
-            return 1
-        dua_by_id = {t.trace_id: t.dua_restricted for t in raw_trajectories}
-        try:
-            for res in results:
-                trace_sink.record_grade(
-                    res, dua_restricted=dua_by_id.get(res.trace_id, any_dua)
-                )
-        finally:
-            trace_sink.shutdown()
-        print(f"Mirrored {len(results)} grade score(s) to Langfuse -> {trace_sink.host}")
+    if _mirror_grades_to_langfuse(args, raw_trajectories, results) != 0:
+        return 1
 
     ci_lo, ci_hi = summary["wilson_ci_95"]
     print(f"Graded {summary['total_tasks']} MedAgentBench task(s) -> {output_path}")
@@ -688,6 +1010,29 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional override for Langfuse base URL (defaults to LANGFUSE_BASE_URL / localhost).",
     )
+    smoke_parser.add_argument(
+        "--workers",
+        type=int,
+        default=1,
+        help="Concurrent worker threads (supported on HealthBench Professional & MedAgentBench).",
+    )
+    smoke_parser.add_argument(
+        "--vercel-window-cap",
+        type=float,
+        default=None,
+        help="Proactively pause Vercel runs when 5h Token Pass window spend reaches this USD cap.",
+    )
+    smoke_parser.add_argument(
+        "--reasoning-effort",
+        default=None,
+        choices=["low", "medium", "high", "none"],
+        help="Override decoding.reasoning_effort from configs/models.yaml.",
+    )
+    smoke_parser.add_argument(
+        "--max-output-tokens",
+        default=None,
+        help="Override decoding.max_output_tokens (integer or 'none' to omit cap).",
+    )
 
     conv_parser = sub.add_parser(
         "convert-healthbench",
@@ -724,10 +1069,33 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--export-html", action="store_true")
     run_parser.add_argument("--langfuse", action="store_true")
     run_parser.add_argument("--langfuse-host", default=None)
+    run_parser.add_argument(
+        "--workers",
+        type=int,
+        default=1,
+        help="Concurrent worker threads (supported on HealthBench Professional & MedAgentBench).",
+    )
+    run_parser.add_argument(
+        "--vercel-window-cap",
+        type=float,
+        default=None,
+        help="Proactively pause Vercel runs when 5h Token Pass window spend reaches this USD cap.",
+    )
+    run_parser.add_argument(
+        "--reasoning-effort",
+        default=None,
+        choices=["low", "medium", "high", "none"],
+        help="Override decoding.reasoning_effort from configs/models.yaml.",
+    )
+    run_parser.add_argument(
+        "--max-output-tokens",
+        default=None,
+        help="Override decoding.max_output_tokens (integer or 'none' to omit cap).",
+    )
 
     grade_parser = sub.add_parser(
         "grade",
-        help="Phase 3: run decoupled graders on saved JSONL (MedAgentBench deterministic ready).",
+        help="Phase 3: run decoupled graders on saved JSONL (MedAgentBench & HealthBench ready).",
     )
     grade_parser.add_argument(
         "--benchmark",
@@ -765,6 +1133,81 @@ def build_parser() -> argparse.ArgumentParser:
         help="Also attach computed pass/fail scores to matching traces in local langfuse-lite.",
     )
     grade_parser.add_argument("--langfuse-host", default=None)
+    grade_parser.add_argument(
+        "--judge-backend",
+        default="openai",
+        choices=["openai", "vercel", "google"],
+        help=(
+            "Judge backend for HealthBench sync grading "
+            "(default: openai; google uses GEMINI_API_KEY)."
+        ),
+    )
+    grade_parser.add_argument(
+        "--judge-model",
+        default=None,
+        help="Override judge model slug (defaults to gpt-5.4-2026-03-05 or openai/gpt-5.4).",
+    )
+    grade_parser.add_argument(
+        "--judge-reasoning-effort",
+        default=DEFAULT_HEALTHBENCH_JUDGE_REASONING_EFFORT,
+        help="Judge reasoning effort ('low', 'medium', 'high', or 'none'; default: low).",
+    )
+    grade_parser.add_argument(
+        "--length-center",
+        type=float,
+        default=HEALTHBENCH_LENGTH_ADJUSTMENT_CENTER,
+        help="HealthBench length adjustment center in chars (default: 2000.0).",
+    )
+    grade_parser.add_argument(
+        "--length-penalty",
+        type=float,
+        default=HEALTHBENCH_LENGTH_ADJUSTMENT_PENALTY_PER_500_CHARS,
+        help="HealthBench length penalty per 500 chars on [0, 1] scale (default: 0.0147).",
+    )
+    grade_parser.add_argument(
+        "--batch-prepare",
+        action="store_true",
+        help="Export OpenAI Batch API JSONL + manifest for HealthBench without submitting.",
+    )
+    grade_parser.add_argument(
+        "--batch-submit",
+        action="store_true",
+        help="Export and submit an OpenAI 24h Batch API job (50% off) for HealthBench.",
+    )
+    grade_parser.add_argument(
+        "--batch-input",
+        type=Path,
+        default=None,
+        help="Path for exported OpenAI Batch request JSONL (defaults next to --input).",
+    )
+    grade_parser.add_argument(
+        "--batch-id",
+        default=None,
+        help="OpenAI Batch ID to poll/download and parse into *.grades.jsonl.",
+    )
+    grade_parser.add_argument(
+        "--batch-output",
+        type=Path,
+        default=None,
+        help="Local downloaded OpenAI Batch output JSONL to parse offline.",
+    )
+    grade_parser.add_argument(
+        "--batch-manifest",
+        type=Path,
+        default=None,
+        help="Sidecar .manifest.json matching --batch-output (defaults next to --batch-input).",
+    )
+    grade_parser.add_argument(
+        "--workers",
+        type=int,
+        default=4,
+        help="Concurrent worker threads for sync HealthBench grading (default: 4).",
+    )
+    grade_parser.add_argument(
+        "--no-resume",
+        action="store_true",
+        help="Re-grade all tasks instead of resuming existing *.grades.jsonl.",
+    )
 
     sub.add_parser("audit", help="Phase 4: summarize failure taxonomy audit CSV (stub).")
     sub.add_parser("report", help="Phase 5: generate cross-benchmark scorecards (stub).")

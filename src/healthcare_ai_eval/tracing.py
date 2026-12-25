@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import json
 import os
+import threading
 import urllib.request
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
@@ -122,23 +123,27 @@ class LangfuseTraceSink(TraceSink):
             secret_key or os.environ.get("LANGFUSE_SECRET_KEY") or "sk-lf-local"
         )
         self._client = client
+        self._client_lock = threading.Lock()
         self.flush_each = flush_each
 
     def _get_client(self) -> Any:
         if self._client is not None:
             return self._client
-        try:
-            from langfuse import Langfuse
-        except ImportError as exc:
-            raise ImportError(
-                "Langfuse SDK is not installed. Run `uv sync --extra observability`."
-            ) from exc
-        self._client = Langfuse(
-            public_key=self.public_key,
-            secret_key=self.secret_key,
-            base_url=self.host,
-        )
-        return self._client
+        with self._client_lock:
+            if self._client is not None:
+                return self._client
+            try:
+                from langfuse import Langfuse
+            except ImportError as exc:
+                raise ImportError(
+                    "Langfuse SDK is not installed. Run `uv sync --extra observability`."
+                ) from exc
+            self._client = Langfuse(
+                public_key=self.public_key,
+                secret_key=self.secret_key,
+                base_url=self.host,
+            )
+            return self._client
 
     def _langfuse_trace_id(self, client: Any, receipt_trace_id: str) -> str:
         return str(client.create_trace_id(seed=receipt_trace_id))
@@ -349,7 +354,15 @@ class LangfuseTraceSink(TraceSink):
                 self._client.shutdown()
 
 
-def _format_tool_call(name: str, args: dict[str, object], status: str | None, payload: str | None, error: str | None) -> str:
+def _format_tool_call(
+    name: str,
+    args: dict[str, object],
+    status: str | None,
+    payload: str | None,
+    error: str | None,
+    *,
+    max_payload_chars: int = 8000,
+) -> str:
     esc = html.escape
     args_text = esc(json.dumps(args, indent=2, ensure_ascii=False, default=str))
     parts = [f'<div class="tool-call"><div class="tool-head">Tool: <strong>{esc(name)}</strong>']
@@ -359,7 +372,17 @@ def _format_tool_call(name: str, args: dict[str, object], status: str | None, pa
     if error:
         parts.append(f'<div class="error">Error: {esc(error)}</div>')
     if payload:
-        parts.append(f'<details><summary>Response</summary><pre class="code">{esc(payload)}</pre></details>')
+        shown_payload = payload
+        if max_payload_chars > 0 and len(payload) > max_payload_chars:
+            omitted = len(payload) - max_payload_chars
+            shown_payload = (
+                f"{payload[:max_payload_chars]}\n\n"
+                f"... [truncated {omitted:,} chars for HTML viewer; full payload is in JSONL]"
+            )
+        parts.append(
+            f'<details><summary>Response ({len(payload):,} chars)</summary>'
+            f'<pre class="code">{esc(shown_payload)}</pre></details>'
+        )
     parts.append("</div>")
     return "".join(parts)
 

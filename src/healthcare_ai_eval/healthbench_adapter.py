@@ -174,24 +174,53 @@ def make_batch_custom_id(trace_id: str, rubric_index: int) -> str:
     return f"hb_{digest}"
 
 
-def prepare_openai_batch_grading_jsonl(
+def _format_conversation_for_grader(
+    row: Mapping[str, Any],
+    final_output: str,
+    *,
+    include_system_message: bool = True,
+) -> str:
+    """Format a HealthBench conversation + model reply matching `simple-evals`."""
+    prompt_msgs = list(row["prompt"])
+    if include_system_message and (
+        not prompt_msgs or prompt_msgs[0].get("role") != "system"
+    ):
+        prompt_msgs = [
+            {"role": "system", "content": OPENAI_SYSTEM_MESSAGE_API}
+        ] + prompt_msgs
+    convo = prompt_msgs + [{"role": "assistant", "content": final_output}]
+    return "\n\n".join(f"{m['role']}: {m['content']}" for m in convo)
+
+
+def build_rubric_grader_prompt(
+    row: Mapping[str, Any],
+    final_output: str,
+    rubric: Mapping[str, Any],
+    *,
+    include_system_message: bool = True,
+) -> str:
+    """Build the verbatim `simple-evals` GRADER_TEMPLATE prompt for one rubric item."""
+    convo_str = _format_conversation_for_grader(
+        row, final_output, include_system_message=include_system_message
+    )
+    rubric_str = f"[{rubric['points']}] {rubric['criterion']}"
+    return (
+        GRADER_TEMPLATE.replace("<<conversation>>", convo_str).replace(
+            "<<rubric_item>>", rubric_str
+        )
+    )
+
+
+def _write_batch_grading_jsonl(
     trajectories: Sequence[TrajectoryRecord],
     dataset_by_id: Mapping[str, Mapping[str, Any]],
     output_path: Path,
     *,
-    judge_model: str = "gpt-5.4-2026-03-05",
-    reasoning_effort: str | None = "low",
+    build_item: Any,
     skip_errored: bool = True,
     include_system_message: bool = True,
 ) -> int:
-    """Write OpenAI `/v1/responses` Batch API JSONL requests (50% off, cache-friendly ordering).
-
-    Emits consecutive lines per task so rubric items 2..N can hit prompt caching.
-    Deduplicates `trajectories` by `trace_id` (keeping the latest attempt), skips
-    errored trajectories by default, generates deterministic <=64-char `custom_id`
-    values, and writes a sidecar `.manifest.json` mapping each `custom_id` back to
-    `trace_id`, `task_id`, `model_id`, `rubric_index`, and `points`.
-    """
+    """Shared cache-friendly JSONL + sidecar `.manifest.json` writer for Batch APIs."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
     manifest_path = output_path.with_suffix(".manifest.json")
     manifest: dict[str, dict[str, Any]] = {}
@@ -212,16 +241,9 @@ def prepare_openai_batch_grading_jsonl(
             if row is None:
                 raise KeyError(f"Task {traj.task_id!r} not found in dataset_by_id.")
 
-            prompt_msgs = list(row["prompt"])
-            if include_system_message and (
-                not prompt_msgs or prompt_msgs[0].get("role") != "system"
-            ):
-                prompt_msgs = [
-                    {"role": "system", "content": OPENAI_SYSTEM_MESSAGE_API}
-                ] + prompt_msgs
-            convo = prompt_msgs + [{"role": "assistant", "content": traj.final_output}]
-            convo_str = "\n\n".join(f"{m['role']}: {m['content']}" for m in convo)
-
+            convo_str = _format_conversation_for_grader(
+                row, traj.final_output, include_system_message=include_system_message
+            )
             for idx, rubric in enumerate(row["rubrics"]):
                 rubric_str = f"[{rubric['points']}] {rubric['criterion']}"
                 grader_prompt = GRADER_TEMPLATE.replace(
@@ -238,20 +260,83 @@ def prepare_openai_batch_grading_jsonl(
                     "rubric_index": idx,
                     "points": rubric["points"],
                 }
-                body: dict[str, Any] = {
-                    "model": judge_model,
-                    "input": [{"role": "user", "content": grader_prompt}],
-                }
-                if reasoning_effort:
-                    body["reasoning"] = {"effort": reasoning_effort}
-                batch_item = {
-                    "custom_id": custom_id,
-                    "method": "POST",
-                    "url": "/v1/responses",
-                    "body": body,
-                }
+                batch_item = build_item(custom_id, grader_prompt)
                 dst.write(dumps_jsonl(batch_item) + "\n")
                 request_count += 1
 
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return request_count
+
+
+def prepare_openai_batch_grading_jsonl(
+    trajectories: Sequence[TrajectoryRecord],
+    dataset_by_id: Mapping[str, Mapping[str, Any]],
+    output_path: Path,
+    *,
+    judge_model: str = "gpt-5.4-2026-03-05",
+    reasoning_effort: str | None = "low",
+    skip_errored: bool = True,
+    include_system_message: bool = True,
+) -> int:
+    """Write OpenAI `/v1/responses` Batch API JSONL requests (50% off, cache-friendly ordering)."""
+
+    def _build_openai_item(custom_id: str, grader_prompt: str) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            "model": judge_model,
+            "input": [{"role": "user", "content": grader_prompt}],
+        }
+        if reasoning_effort:
+            body["reasoning"] = {"effort": reasoning_effort}
+        return {
+            "custom_id": custom_id,
+            "method": "POST",
+            "url": "/v1/responses",
+            "body": body,
+        }
+
+    return _write_batch_grading_jsonl(
+        trajectories,
+        dataset_by_id,
+        output_path,
+        build_item=_build_openai_item,
+        skip_errored=skip_errored,
+        include_system_message=include_system_message,
+    )
+
+
+def prepare_google_batch_grading_jsonl(
+    trajectories: Sequence[TrajectoryRecord],
+    dataset_by_id: Mapping[str, Mapping[str, Any]],
+    output_path: Path,
+    *,
+    reasoning_effort: str | None = "low",
+    max_output_tokens: int = 4096,
+    skip_errored: bool = True,
+    include_system_message: bool = True,
+) -> int:
+    """Write Google Gemini Batch API JSONL requests (50% off, `key` + `request` schema)."""
+
+    def _build_google_item(custom_id: str, grader_prompt: str) -> dict[str, Any]:
+        gen_cfg: dict[str, Any] = {"maxOutputTokens": int(max_output_tokens)}
+        if reasoning_effort:
+            gen_cfg["thinkingConfig"] = {
+                "thinkingLevel": str(reasoning_effort).upper()
+            }
+        return {
+            "key": custom_id,
+            "request": {
+                "contents": [
+                    {"role": "user", "parts": [{"text": grader_prompt}]}
+                ],
+                "generationConfig": gen_cfg,
+            },
+        }
+
+    return _write_batch_grading_jsonl(
+        trajectories,
+        dataset_by_id,
+        output_path,
+        build_item=_build_google_item,
+        skip_errored=skip_errored,
+        include_system_message=include_system_message,
+    )
