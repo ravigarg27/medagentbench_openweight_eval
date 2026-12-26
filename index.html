@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>How Recent Open Weight AI Models Perform on MedAgentBench</title>
-  <meta name="description" content="An independent 3,000 trajectory evaluation of eight recent open weight language models, a Gemma 4 thinking test, and Gemini 4 Neon on Stanford's MedAgentBench hospital record benchmark.">
+  <meta name="description" content="An independent 3,300 trajectory evaluation of nine recent open weight language models—including BF16 MedGemma 2 26B MoE—a Gemma 4 thinking test, and Gemini 4 Neon on Stanford's MedAgentBench hospital record benchmark.">
   <meta property="og:title" content="How Recent Open Weight AI Models Perform on MedAgentBench">
-  <meta property="og:description" content="Top open weight models tie Gemini 4 Neon on Stanford's hospital record benchmark at a fraction of the cost, and 83.5% of real mistakes are software plumbing rather than medical knowledge.">
+  <meta property="og:description" content="Top open weight models tie Gemini 4 Neon on Stanford's hospital record benchmark, BF16 MedGemma 2 beats Gemma 4 by +12.3 pp clinical, and 83.5% of real mistakes are software plumbing.">
   <meta property="og:type" content="article">
   <meta property="og:url" content="https://ravigarg27.github.io/medagentbench_openweight_eval/">
   <meta name="twitter:card" content="summary_large_image">
@@ -709,12 +709,12 @@
       <div class="kicker">MedAgentBench Evaluation · December 2026</div>
       <h1>How Recent Open Weight AI Models Perform on MedAgentBench</h1>
       <p class="lead">
-        Most published scores on Stanford's virtual hospital benchmark come from closed models wrapped in private tool code. I ran eight recent open weight models, a Gemma 4 thinking test, and Gemini 4 Neon through the exact unmodified harness to measure where open models stand and why they fail.
+        Most published scores on Stanford's virtual hospital benchmark come from closed models wrapped in private tool code. I ran nine recent open weight models (including self-hosted BF16 MedGemma 2 26B MoE), a Gemma 4 thinking test, and Gemini 4 Neon through the exact unmodified harness to measure where open models stand and why they fail.
       </p>
       <div class="meta-row">
         <span><strong>Author:</strong> Ravi Garg</span>
-        <span><strong>Published:</strong> December 24, 2026</span>
-        <span><strong>Scale:</strong> 10 runs × 300 tasks = 3,000 trajectories</span>
+        <span><strong>Updated:</strong> December 25, 2026</span>
+        <span><strong>Scale:</strong> 11 runs × 300 tasks = 3,300 trajectories</span>
         <span><a href="https://github.com/ravigarg27/medagentbench_openweight_eval" target="_blank" rel="noopener">Source Code &amp; Data (GitHub)</a></span>
       </div>
     </div>
@@ -771,8 +771,8 @@
           Of 399 genuine open model failures across 2,400 runs, 83.5% come from API mechanics (stopping on page 1 of labs, missing <code>Patient/</code> prefixes, wrong lab codes). Only 2 cases were clinical math errors.
         </div>
         <div class="takeaway">
-          <strong>Smaller sparse models slash cost dramatically.</strong>
-          Using standardized list token prices, Inkling 2 Small hits 94.7% accuracy at roughly 8× to 13× lower cost than Gemini 4 Neon, and single GPU Qwen4 35B A3B reaches 82.7% for 26 cents across 300 patients.
+          <strong>Smaller sparse and medical models slash cost.</strong>
+          Inkling 2 Small hits 94.7% clinical accuracy at 8× to 13× lower cost than Gemini 4 Neon, single GPU Qwen4 35B A3B reaches 82.7% for 26 cents, and self-hosted BF16 <strong>MedGemma 2 26B MoE</strong> jumps <strong>+12.3 points</strong> over its base Gemma 4 26B model (77.0% vs 64.7%).
         </div>
       </div>
 
@@ -785,7 +785,7 @@
         <div class="viz-head">
           <div>
             <p class="viz-title">Inside Stanford's Unmodified MedAgentBench Loop</p>
-            <p class="viz-sub">Every model ran the exact same text protocol at temperature 0 (except Mistral 5 Flash, where the host controls temperature via reasoning effort) with zero server errors across all 3,000 runs.</p>
+            <p class="viz-sub">Every model ran the exact same text protocol at temperature 0 (except Mistral 5 Flash, where the host controls temperature via reasoning effort) with zero API or FHIR server errors across all 3,300 trajectories (3 greedy 16K thinking-loop caps on BF16 MedGemma 2).</p>
           </div>
         </div>
         <div class="flow-grid">
@@ -829,9 +829,9 @@
         <div class="task-chip"><strong>Task 10: HbA1c</strong>Check last HbA1c sugar test; order new one if over 1 year old.<span class="task-tag">Lookup &amp; Write</span></div>
       </div>
 
-      <h2 id="results">4. Results Across All 10 Runs</h2>
+      <h2 id="results">4. Results Across All 11 Runs</h2>
       <p>
-        Unmodified strict scores cluster around 46% to 68%. Separating out pure answer formatting and two grader quirks shows how close top open models are to saturation.
+        Unmodified strict scores cluster around 46% to 68%. Separating out pure answer formatting and two grader quirks shows how close top open models are to saturation—and reveals how sharply medical post-training lifts Google's compact 4B-active MedGemma 2 over its Gemma 4 base.
       </p>
 
       <div class="viz-card">
@@ -853,7 +853,7 @@
       <div class="callout blue">
         <div class="callout-title">Why do vendor blog posts report 81% to 92% when strict scores here sit at 46% to 68%?</div>
         <p>
-          Google (Gemma 4 at 81.3%, MedGemma 2 at 86.3%) and Anthropic (Claude 4.5 at 91% to 92.3%) used <strong>native function calling</strong> and private adapters rather than Stanford's raw text command loop. Typed tool wrappers automatically strip units, enforce JSON shapes, and add prefixes like <code>Patient/</code>. Running every model on Stanford's verbatim harness keeps the comparison apples to apples.
+          Google (Gemma 4 at 81.3%, MedGemma 2 at 86.3%) and Anthropic (Claude 4.5 at 91% to 92.3%) used <strong>native function calling</strong> and private adapters rather than Stanford's raw text command loop. Typed tool wrappers automatically strip units, enforce JSON shapes, and map codes. Our live BF16 <strong>MedGemma 2 26B MoE</strong> run illustrates this directly: it reaches <strong>56.7%</strong> strict and <strong>77.0%</strong> clinical, and <strong>30 of its 69</strong> remaining failures are all 30 Task 9 potassium cases querying universal LOINC <code>2823-3</code> instead of Stanford's local code <code>K</code>—without that single code-mapping mismatch, it lands at <strong>~87.0%</strong>, right on Google's published 86.3% anchor.
         </p>
       </div>
 
@@ -902,7 +902,7 @@
       <div class="viz-card">
         <div class="viz-head">
           <div>
-            <p class="viz-title">10 × 10 Task Breakdown (Strict vs Clinical by Task Type)</p>
+            <p class="viz-title">11 × 10 Task Breakdown (Strict vs Clinical by Task Type)</p>
             <p class="viz-sub">Top left triangle = strict score; bottom right = clinically correct. Solid green = exact match on both. Click or hover any cell for details.</p>
           </div>
           <div class="pill-group" id="heatModeControls" role="group" aria-label="Heatmap display mode">
@@ -918,7 +918,7 @@
           <span>Hover or tap any cell to inspect exact counts for that model and task type.</span>
         </div>
         <div class="viz-caption">
-          Notice the vertical bands of split triangles on Tasks 5, 7, 9, and 10 (unit formatting in answers), Mistral's solid red blocks on Tasks 3 and 8 (missing <code>Patient/</code> prefix), and Inkling 2 Small's standout 97% on Task 10.
+          Notice the vertical bands of split triangles on Tasks 5, 7, 9, and 10 (unit formatting in answers), Mistral's solid red blocks on Tasks 3 and 8 (missing <code>Patient/</code> prefix), MedGemma 2's solid red Task 9 cell (30/30 LOINC <code>2823-3</code> queries instead of local code <code>K</code>), and Inkling 2 Small's standout 97% on Task 10.
         </div>
       </div>
 
@@ -945,7 +945,7 @@
       </div>
 
       <p>
-        Even at full uncached list prices, the cost gap is clear. <strong>Inkling 2 Small</strong> hits 94.7% clinical accuracy for <strong>$3.05</strong> across all 300 patients (about a penny per chart), nearly <strong>8× cheaper</strong> than Gemini 4 Neon at $23.66 uncached, and nearly <strong>13× cheaper</strong> with 80% prompt caching ($1.03 vs $13.20). At the low end, single GPU <strong>Qwen4 35B A3B</strong> reaches 82.7% for just <strong>$0.26</strong> uncached. By contrast, trillion parameter <strong>Kimi K3.1 Pro</strong> costs $14.07 uncached ($5.18 cached), so midsize sparse open models currently offer the steepest savings.
+        Even at full uncached list prices, the cost gap is clear. <strong>Inkling 2 Small</strong> hits 94.7% clinical accuracy for <strong>$3.05</strong> across all 300 patients (about a penny per chart), nearly <strong>8× cheaper</strong> than Gemini 4 Neon at $23.66 uncached, and nearly <strong>13× cheaper</strong> with 80% prompt caching ($1.03 vs $13.20). At the low end, single GPU <strong>Qwen4 35B A3B</strong> reaches 82.7% for just <strong>$0.26</strong> uncached, while self-hosted BF16 <strong>MedGemma 2 26B MoE</strong> ran all 300 patients on a single Modal A100-80GB in 21.6 minutes for <strong>$0.99</strong> compute ($0 cash under Modal's $30/month free credits). By contrast, trillion parameter <strong>Kimi K3.1 Pro</strong> costs $14.07 uncached ($5.18 cached), so midsize sparse open models currently offer the steepest savings.
       </p>
 
       <h2 id="grader-bugs">6. Two Grader Quirks Inside MedAgentBench</h2>
@@ -1000,13 +1000,13 @@ assert payload['dosageInstruction'][0]['route'].lower() == 'oral'
 
       <h2 id="failures">7. Why Models Actually Fail</h2>
       <p>
-        Across the eight primary open weight models (2,400 runs), 1,398 passed strictly and 1,002 failed. Breaking down those 1,002 misses shows software mechanics dominate every layer.
+        Across the eight primary hosted open weight models (2,400 runs), 1,398 passed strictly and 1,002 failed. Breaking down those 1,002 misses shows software mechanics dominate every layer (and the self-hosted BF16 MedGemma 2 run follows the same rule: 61 of its 130 strict misses are formatting or route quirks, and 30 of its 69 real failures are a single LOINC-vs-local potassium code mismatch).
       </p>
 
       <div class="viz-card">
         <div class="viz-head">
           <div>
-            <p class="viz-title">Two Stage Failure Anatomy (8 Primary Open Models, 2,400 Runs)</p>
+            <p class="viz-title">Two Stage Failure Anatomy (8 Primary Hosted Open Models, 2,400 Runs)</p>
             <p class="viz-sub">83.5% of the 399 real failures are chart lookup, JSON formatting, or turn limit mechanics. Only 2 cases (0.5%) were clinical math errors.</p>
           </div>
         </div>
@@ -1104,14 +1104,21 @@ assert payload['dosageInstruction'][0]['route'].lower() == 'oral'
       </div>
 
       <p>
-        Sparse Mixture of Experts models activate only a small fraction of their weights per word, making private single GPU hospital hosting practical. Qwen4 35B A3B (3B active) reaches 82.7% clinical accuracy in 2.5 seconds for 26 cents; Inkling 2 Small (18B active) hits 94.7%.
+        Sparse Mixture of Experts models activate only a small fraction of their weights per word, making private single GPU hospital hosting practical. <strong>Qwen4 35B A3B</strong> (3B active) reaches 82.7% clinical accuracy in 2.5 seconds for 26 cents; <strong>Inkling 2 Small</strong> (18B active) hits 94.7%. Most notably, Google's medically specialized <strong>MedGemma 2 26B MoE</strong> (4B active, built on Gemma 4) jumps <strong>+12.3 points</strong> over thinking Gemma 4 26B (<strong>77.0%</strong> vs 64.7% clinical; <strong>56.7%</strong> vs 47.7% strict) when served in full BF16 on a single A100-80GB GPU.
       </p>
+
+      <div class="callout teal">
+        <div class="callout-title">MedGemma 2 Controlled Comparison: Medical Specialization (+12.3 pp Over Base Gemma 4)</div>
+        <p>
+          Comparing BF16 <code>MedGemma 2 26B MoE</code> directly against its base <code>Gemma 4 26B A4B</code> shows a <strong>+9.0 pp</strong> strict gain (56.7% vs 47.7%) and <strong>+12.3 pp</strong> clinical gain (77.0% vs 64.7%)—cutting JSON order-wrapping defects from 47 down to 3 and lifting Task 8 orthopedic referrals from 0/30 to 27/30 (90.0%). Its main remaining bottleneck is querying standard LOINC <code>2823-3</code> on all 30 Task 9 potassium tasks instead of Stanford's local code <code>K</code>.
+        </p>
+      </div>
 
       <div class="viz-card">
         <div class="viz-head">
           <div>
             <p class="viz-title">Active Model Size vs Clinical Accuracy (Single GPU Tier vs Frontier)</p>
-            <p class="viz-sub">DeepSeek V4.1 Flash (84.3%) and GLM 5.3 (88.0%) are omitted because their active parameter counts are not public.</p>
+            <p class="viz-sub">Inside the single GPU tier (4B active), medical post-training lifts BF16 MedGemma 2 by +12.3 points over Gemma 4. DeepSeek V4.1 Flash (84.3%) and GLM 5.3 (88.0%) are omitted because their active parameter counts are not public.</p>
           </div>
         </div>
         <div class="svg-box" id="onpremChart"></div>
@@ -1149,7 +1156,7 @@ assert payload['dosageInstruction'][0]['route'].lower() == 'oral'
           <li><strong>Single run per patient:</strong> All runs used deterministic decoding once per task; repeated runs at higher temperature can introduce order variance.</li>
           <li><strong>Guided clinical rules:</strong> MedAgentBench embeds exact dosing instructions in short 8 turn prompts, which is why clinical math was only 0.5% of real errors.</li>
           <li><strong>Simulated order writes:</strong> Stanford's harness checks <code>POST</code> JSON without writing back to the FHIR database.</li>
-          <li><strong>Model coverage:</strong> Covers eight widely hosted late 2026 open weight models plus Gemini 4 Neon; dedicated GPU medical checkpoints like MedGemma 2 were not run here.</li>
+          <li><strong>Model coverage:</strong> Covers nine late 2026 open weight models—including self-hosted BF16 <code>MedGemma 2 26B MoE</code>—alongside <code>Gemini 4 Neon</code>.</li>
         </ul>
       </div>
     </article>
@@ -1255,6 +1262,16 @@ assert payload['dosageInstruction'][0]['route'].lower() == 'oral'
         sCats: [28,15,29,30,16,27,0,19,0,1],
         cCats: [28,30,29,30,27,27,17,20,22,18],
         dna: [0, 25, 13, 0, 13, 1]
+      },
+      {
+        id: "medgemma2", name: "MedGemma 2 26B (BF16)", group: "Medical GPU (4B)", badge: "b-local", closed: false, selfHosted: true,
+        strict: 170, strictCi: "51.0% to 62.2%", fmt: 60, spec: 1, noteR4: 0,
+        clin: 231, clinCi: "71.9% to 81.4%",
+        real: 69, lat: 31.4, reasTok: 1732, inTok: 2805350, outTok: 553482,
+        rateIn: 0.00, rateOut: 0.00, cost0: 0.99, cost80: 0.99, pareto: false,
+        sCats: [15,30,25,29,17,21,0,27,0,6],
+        cCats: [30,30,25,29,29,21,17,27,0,23],
+        dna: [1, 22, 8, 30, 5, 3]
       },
       {
         id: "mistral", name: "Mistral 5 Flash", group: "Midsize Open", badge: "b-mid", closed: false,
@@ -1441,6 +1458,7 @@ assert payload['dosageInstruction'][0]['route'].lower() == 'oral'
       qwen4: { dx: 10, dy: 16, anchor: "start" },
       gemmaOff: { dx: 12, dy: 6, anchor: "start" },
       gemmaThink: { dx: 12, dy: 6, anchor: "start" },
+      medgemma2: { dx: -12, dy: -6, anchor: "end" },
       deepseek: { dx: 10, dy: 16, anchor: "start" },
       mistral: { dx: 12, dy: 5, anchor: "start" },
       inkling: { dx: -12, dy: -16, anchor: "end" },
@@ -1496,7 +1514,9 @@ assert payload['dosageInstruction'][0]['route'].lower() == 'oral'
       paretoEl.querySelectorAll(".p-dot").forEach((el) => {
         const show = () => {
           const m = MODELS[Number(el.dataset.idx)], cost = paretoMode === "uncached" ? m.cost0 : m.cost80;
-          paretoTip.innerHTML = `<strong>${m.name}</strong>: <strong>${(m.clin/3).toFixed(1)}%</strong> clinical · <strong>$${cost.toFixed(2)}</strong> (${paretoMode === "uncached" ? "uncached" : "80% cached"}) · ${(m.inTok/1e6).toFixed(2)}M input &amp; ${(m.outTok/1e3).toFixed(0)}K output tokens at $${m.rateIn.toFixed(2)}/$${m.rateOut.toFixed(2)} per 1M.`;
+          paretoTip.innerHTML = m.selfHosted
+            ? `<strong>${m.name}</strong>: <strong>${(m.clin/3).toFixed(1)}%</strong> clinical · <strong>$${cost.toFixed(2)}</strong> Modal A100-80GB compute ($0 under $30/mo free credits; 21.6 min w/ vLLM prefix caching) · ${(m.inTok/1e6).toFixed(2)}M input &amp; ${(m.outTok/1e3).toFixed(0)}K output tokens.`
+            : `<strong>${m.name}</strong>: <strong>${(m.clin/3).toFixed(1)}%</strong> clinical · <strong>$${cost.toFixed(2)}</strong> (${paretoMode === "uncached" ? "uncached" : "80% cached"}) · ${(m.inTok/1e6).toFixed(2)}M input &amp; ${(m.outTok/1e3).toFixed(0)}K output tokens at $${m.rateIn.toFixed(2)}/$${m.rateOut.toFixed(2)} per 1M.`;
         };
         el.addEventListener("mouseenter", show);
         el.addEventListener("click", show);
@@ -1701,18 +1721,18 @@ assert payload['dosageInstruction'][0]['route'].lower() == 'oral'
 
     /* 7. Thinking Tokens & Gemma 4 Dumbbell SVG */
     (function renderThinking() {
-      const W = 820, H = 350;
+      const W = 820, H = 382;
       const reasModels = MODELS.filter((m) => m.reasTok > 0).sort((a, b) => b.reasTok - a.reasTok);
       const gemmaOff = MODELS.find((m) => m.id === "gemmaOff");
       const gemmaThink = MODELS.find((m) => m.id === "gemmaThink");
       const tLabels = ["T1 ID", "T2 Age", "T3 BP", "T4 Mg", "T5 Mg Ord", "T6 Avg Glu", "T7 Last Glu", "T8 Ortho", "T9 K Ord", "T10 HbA1c"];
       let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Reasoning tokens and Gemma 4 thinking comparison">`;
       svg += `<text x="14" y="20" font-size="13" font-weight="700" fill="#111827">A. Avg Thinking Tokens per Task</text>`;
-      const lx0 = 135, lW = 195, maxTok = 1300;
+      const lx0 = 148, lW = 175, maxTok = 1900;
       reasModels.forEach((m, i) => {
         const y = 40 + i * 32, bw = (m.reasTok / maxTok) * lW;
-        const fill = m.closed ? "#d97706" : (m.id === "gemmaThink" ? "#7c3aed" : "#0f766e");
-        svg += `<text x="${lx0 - 8}" y="${y + 13}" text-anchor="end" font-size="11" font-weight="600" fill="#1f2937">${m.name.replace(" (Think)", "")}</text>`;
+        const fill = m.closed ? "#d97706" : (m.id === "gemmaThink" ? "#7c3aed" : (m.id === "medgemma2" ? "#059669" : "#0f766e"));
+        svg += `<text x="${lx0 - 8}" y="${y + 13}" text-anchor="end" font-size="11" font-weight="600" fill="#1f2937">${m.name.replace(" (Think)", "").replace(" (BF16)", "")}</text>`;
         svg += `<rect x="${lx0}" y="${y}" width="${bw.toFixed(1)}" height="18" rx="4" fill="${fill}" opacity="0.88"/>`;
         svg += `<text x="${(lx0 + bw + 6).toFixed(1)}" y="${y + 12.5}" font-size="10.5" fill="#4b5563">${m.reasTok} · ${(m.clin/3).toFixed(1)}%</text>`;
       });
@@ -1769,14 +1789,17 @@ assert payload['dosageInstruction'][0]['route'].lower() == 'oral'
       svg += `<text x="${(pad.l + W - pad.r) / 2}" y="${H - 8}" text-anchor="middle" font-size="12.5" font-weight="600" fill="#374151">Active Parameters per Token (Billions, log scale)</text>`;
       svg += `<text x="16" y="${(pad.t + H - pad.b) / 2}" text-anchor="middle" font-size="12.5" font-weight="600" fill="#374151" transform="rotate(-90 16 ${(pad.t + H - pad.b) / 2})">Clinically Correct (%)</text>`;
       const pts = [
-        { name: "Qwen4 35B A3B", sub: "3B active · 82.7% · $0.26", x: xLog(3), y: yScale(82.7), r: 8, col: "#0f766e", dx: 12, dy: -4, anchor: "start" },
-        { name: "Gemma 4 (Think)", sub: "4B active · 64.7% · $0.79", x: xLog(4), y: yScale(64.7), r: 7.5, col: "#7c3aed", dx: 12, dy: 4, anchor: "start" },
+        { name: "Qwen4 35B A3B", sub: "3B active · 82.7% · $0.26", x: xLog(3), y: yScale(82.7), r: 8, col: "#0f766e", dx: 12, dy: -6, anchor: "start" },
+        { name: "MedGemma 2 (BF16)", sub: "4B active · 77.0% · $0.99 GPU", x: xLog(4), y: yScale(77.0), r: 8.5, col: "#059669", dx: 13, dy: 2, anchor: "start" },
+        { name: "Gemma 4 (Think)", sub: "4B active · 64.7% · $0.79", x: xLog(4), y: yScale(64.7), r: 7.5, col: "#7c3aed", dx: 12, dy: 6, anchor: "start" },
         { name: "Inkling 2 Small", sub: "18B active · 94.7% · $3.05", x: xLog(18), y: yScale(94.7), r: 10, col: "#1d4ed8", dx: 14, dy: -2, anchor: "start" },
         { name: "Mistral 5 Flash", sub: "24B active · 74.7% · $1.23", x: xLog(24), y: yScale(74.7), r: 9.5, col: "#4f46e5", dx: 13, dy: 4, anchor: "start" },
         { name: "Amazon Ergo 1.0", sub: "55B active · 87.3% · $5.92", x: xLog(55), y: yScale(87.3), r: 11, col: "#2563eb", dx: -14, dy: 18, anchor: "end" },
         { name: "Kimi K3.1 Pro", sub: "95.7%", x: splitX + (W - pad.r - splitX) * 0.25, y: yScale(95.7), r: 9, col: "#0f766e", dx: 0, dy: 24, anchor: "middle", shape: "square" },
         { name: "Gemini 4 Neon", sub: "96.7%", x: splitX + (W - pad.r - splitX) * 0.76, y: yScale(96.7), r: 9, col: "#d97706", dx: 0, dy: 24, anchor: "middle", shape: "diamond" }
       ];
+      svg += `<line x1="${xLog(4).toFixed(1)}" y1="${(yScale(64.7) - 9).toFixed(1)}" x2="${xLog(4).toFixed(1)}" y2="${(yScale(77.0) + 10).toFixed(1)}" stroke="#059669" stroke-width="2" stroke-dasharray="3,2"/>`;
+      svg += `<text x="${(xLog(4) + 7).toFixed(1)}" y="${((yScale(64.7) + yScale(77.0)) / 2 + 3).toFixed(1)}" font-size="10.2" font-weight="700" fill="#059669">+12.3 pp</text>`;
       pts.forEach((p) => {
         if (p.shape === "square") svg += `<rect x="${(p.x - 7).toFixed(1)}" y="${(p.y - 7).toFixed(1)}" width="14" height="14" rx="2" fill="${p.col}" stroke="#ffffff" stroke-width="2"/>`;
         else if (p.shape === "diamond") svg += `<rect x="${(p.x - 7).toFixed(1)}" y="${(p.y - 7).toFixed(1)}" width="14" height="14" transform="rotate(45 ${p.x.toFixed(1)} ${p.y.toFixed(1)})" fill="${p.col}" stroke="#ffffff" stroke-width="2"/>`;
