@@ -508,25 +508,6 @@
 
     /* Two-Column Panels & Fix Cards */
     .two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-    .dist-panel {
-      background: var(--surface-soft);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 15px 16px;
-    }
-    .dist-panel h4 { margin: 0 0 11px; font-size: 13.8px; color: var(--ink); }
-    .dist-row { margin-bottom: 10px; }
-    .dist-row:last-child { margin-bottom: 0; }
-    .dist-head {
-      display: flex;
-      justify-content: space-between;
-      gap: 8px;
-      font-size: 12.8px;
-      margin-bottom: 4px;
-      color: var(--body);
-    }
-    .dist-track { height: 9px; background: #e5e7eb; border-radius: 999px; overflow: hidden; }
-    .dist-fill { height: 100%; border-radius: 999px; }
 
     /* Stacked Fingerprint Bars */
     .dna-list { display: flex; flex-direction: column; gap: 9px; }
@@ -942,12 +923,12 @@
 
       <div class="diff-card">
         <div class="diff-top">
-          <span class="diff-title">Quirk 1: Prompt Asks for an Object on Drug Route, Grader Crashes Unless Given Plain Text</span>
+          <span class="diff-title">Quirk 1: Prompt Asks for an Object on Drug Route, Grader Expects Plain Text</span>
         <span class="badge b-closed">22 primary adjustments across three tasks</span>
         </div>
         <div class="diff-meta">Tasks: task5_21 (IV Magnesium), task5_25 (IV Magnesium), task9_3 (Oral Potassium)</div>
         <p class="diff-desc">
-        The prompt describes a route object. The grader calls a string method on the route. All 22 primary cases also needed answer normalization.
+        The prompt describes a route object. The grader compares IV directly with a string and calls a string method for oral routes. All 22 primary cases also needed answer normalization.
         </p>
         <div class="diff-pair">
           <pre class="code-pane good"><span class="pane-lbl">Sent by Models (Matches Prompt &amp; FHIR R4)</span>"dosageInstruction": [{
@@ -957,10 +938,10 @@
     "rateQuantity": { "value": 1, "unit": "h" }
   }]
 }]</pre>
-          <pre class="code-pane bad"><span class="pane-lbl">Checked by Grader (Lines 136 &amp; 262)</span>assert payload['dosageInstruction'][0]['route'] == 'IV'
-assert payload['dosageInstruction'][0]['route'].lower() == 'oral'
+          <pre class="code-pane bad"><span class="pane-lbl">Checked by Grader (Lines 141 &amp; 265)</span>assert payload['dosageInstruction'][0]['route'] == 'IV'
+assert payload['dosageInstruction'][0]['route'].lower().strip() == 'oral'
 
-# Throws AttributeError on every compliant model</pre>
+# The two checks apply to separate tasks.</pre>
         </div>
       </div>
 
@@ -977,7 +958,7 @@ assert payload['dosageInstruction'][0]['route'].lower() == 'oral'
           <pre class="code-pane bad"><span class="pane-lbl">Official HL7 FHIR R4 List (Rejected by Grader)</span>"note": [
   { "text": "Situation: acute left knee injury..." }
 ]
-# Fails grader line 232: payload['note']['text']</pre>
+# Fails grader line 231: payload['note']['text']</pre>
           <pre class="code-pane good"><span class="pane-lbl">Benchmark Simplified Object</span>"note": {
   "text": "Situation: acute left knee injury..."
 }
@@ -1481,7 +1462,7 @@ assert payload['dosageInstruction'][0]['route'].lower() == 'oral'
         cat: "quirk", badge: "22 route and format credits", badgeCls: "b-closed",
         title: "02. Prompt vs Grader Contradiction on Drug Route",
         meta: "Illustrative example",
-        desc: "Prompt asks for a FHIR route object; grader asserts a plain string and crashes.",
+        desc: "The prompt asks for a route object. The grader expects a string.",
         badLbl: "Sent (Obeys Prompt & FHIR R4)",
         bad: "\"dosageInstruction\": [{ \"route\": { \"text\": \"IV\" } }]",
         goodLbl: "Grader Assertion",
