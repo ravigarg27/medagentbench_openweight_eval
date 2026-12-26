@@ -1,14 +1,15 @@
 # MedAgentBench Open Weight Evaluation
 
+<!-- BEGIN generated MedAgentBench results -->
 Across 11 runs, nine open-weight models and Gemini 4 Neon attempted the same 300 tasks. Gemma 4 ran twice, with thinking off and on. The primary cohort includes eight open-weight runs. Gemini, MedGemma BF16 and Gemma with thinking enabled are separate comparisons.
 
-[Interactive blog](index.html) · [Published site](https://ravigarg27.github.io/medagentbench_openweight_eval/) · [Strict replay](reports/medagentbench_historical_revalidation.md) · [Adjusted audit](reports/medagentbench_adjusted_revalidation.md) · [Failure analysis](reports/medagentbench_rq3_error_analysis.md)
+[Research tables](reports/medagentbench_tables.md) · [Interactive blog](index.html) · [Published site](https://ravigarg27.github.io/medagentbench_openweight_eval/) · [Strict replay](reports/medagentbench_historical_revalidation.md) · [Adjusted audit](reports/medagentbench_adjusted_revalidation.md) · [Failure analysis](reports/medagentbench_rq3_error_analysis.md)
 
 ## What the replay established
 
-The frozen grader reproduced 1,914 passes and 1,385 failures. One MedGemma BF16 exception remains a historical miss. A diagnostic bounds check would raise its strict count to 171 and adjusted count to 232. The table preserves the original denominator and three length failures.
+The frozen grader reproduced 1,914 passes and 1,385 failures. One MedGemma BF16 exception remains a historical miss. A diagnostic bounds check would raise its strict count to 171 and adjusted count to 232. The table preserves the original denominator and 3 length failures.
 
-**Adjusted benchmark accuracy** adds credit for supported answers and actions after selected formatting, field-shape and timestamp changes. The audit withdrew six credits with conflicting times and accepted four equivalent UTC timestamps. Primary adjusted passes changed from 2,001 to **1,999/2,400 (83.29%)**. Rankings stayed the same. No independent clinician adjudication took place.
+**Adjusted benchmark accuracy** adds credit for supported answers and actions after selected formatting, field-shape and timestamp changes. The audit withdrew 6 credits with conflicting times and accepted 4 equivalent UTC timestamps. Primary adjusted passes changed from 2,001 to **1,999/2,400 (83.29%)**. Rankings stayed the same. No independent clinician adjudication took place.
 
 Of 1,002 primary strict misses, 574 received format credit and 27 received shape or timestamp credit. Of the remaining 401, retrieval, payload and turn-limit labels account for 336 (83.8%). Two narrow order repairs recovered **114 of the original 399** substantive misses offline. The impact of changing retrieval remains untested.
 
@@ -33,8 +34,11 @@ Each row covers 300 tasks. Intervals are 95% Wilson intervals. Costs use recorde
 Gemini scores 271/300 adjusted if its 19 referral note lists receive no credit. The table accepts these lists. Strict scores remain unchanged under either interpretation.
 
 [30-case audit sample](audits/medagentbench_failure_audit.csv) · [Literature notes](docs/medagentbench-literature-versions-and-tool-use.md)
+<!-- END generated MedAgentBench results -->
 
 ## Quickstart & Reproducibility
+
+Regenerate public results offline with `.venv/bin/python -m reporting.generate`. Add `--check` to detect drift. See the [reporting guide](reporting/README.md).
 
 ### Execution settings
 
