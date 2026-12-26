@@ -1,0 +1,1337 @@
+{
+  "commit": "f3ba71da55f989f47f566e86054d9454fcc42cec",
+  "tag": "evaluation-baseline-f3ba71d",
+  "snapshot_upstream": {
+    "MedAgentBench": "99260117137b09f04837a8c18d18a1107efa55ae",
+    "PhysicianBench": "58e5bd216f3cbdc866038fcf380bb71a7981ad6c",
+    "simple-evals": "652c89d0ca9df547706735883097e9537d40dc47"
+  },
+  "files": {
+    "README.md": {
+      "sha256": "e78149ef0639d535488cab2863f63fdd31c80868dfeadea4f3b96e0aab48428b"
+    },
+    "audits/failure_audit_template.csv": {
+      "sha256": "1976862da00ee3685c4f09b0106f82a1e7668ae5f121c10db5f5bc78afae5934"
+    },
+    "audits/medagentbench_failure_audit.csv": {
+      "sha256": "854d374a5cbdb1ddb1e96a59fd1e26ed74a958fada2b01374f4abbb85ee09a84"
+    },
+    "configs/benchmarks.yaml": {
+      "sha256": "97dcf2e22166cdf09e31ca64d6d787db5d77553758125db1b33d7bbf0eadd24b"
+    },
+    "configs/litellm_config.example.yaml": {
+      "sha256": "51525c125f99b5e221647b04979318ed2590020a75e315f228ac074ec5631e44"
+    },
+    "configs/models.yaml": {
+      "sha256": "2c91a6a5c05c46611a736ca9a65c31a31e60e1d96139a6f66e72d29b0f2f8c3b"
+    },
+    "configs/protocol.yaml": {
+      "sha256": "58d1ae4ce46c57125acaee07d6cf1a49d44a37449af91d2ae0af0bddbfb57d68"
+    },
+    "data/healthbench_professional/healthbench_professional_eval.jsonl": {
+      "sha256": "d44b08e6e952e04c945e2c406f02533d9e7a989a84e35820ee7efdff20c9e4e2"
+    },
+    "external/MedAgentBench/data/medagentbench/funcs_v1.json": {
+      "sha256": "c977266db5eca75182c0d12cac1962b33ae6b5a54b9029ceb104e1a93b4c38c1"
+    },
+    "external/MedAgentBench/data/medagentbench/test_data_v1.json": {
+      "sha256": "b539a3dece8cf2fe0518bbfe76e47dec53e3676755c9bb6d87ff261b2aad856a"
+    },
+    "external/MedAgentBench/data/medagentbench/test_data_v2.json": {
+      "sha256": "b6e89b2ef82f1bef27c5778a644a8a66c7b25738bbd6a48d03ab3e5182df6ca8"
+    },
+    "external/MedAgentBench/src/server/tasks/medagentbench/refsol.py": {
+      "sha256": "67d19da263ac92c1b7075b3218ace3a4bd19b206a06fc7aebcc897dc39625419"
+    },
+    "index.html": {
+      "sha256": "2a6336d8431202635b33c0d44d56a1fc3060d8c623002d3a12bb85c9a449911b"
+    },
+    "reports/medagentbench_rq3_error_analysis.md": {
+      "sha256": "4a0ad586ea6e074a831b352f40d20eacc47407365a7628b527055a2da841c654"
+    },
+    "runs/healthbench_professional/phase2-hb-high__deepseek-v4.1-flash-1214.batch_output.jsonl": {
+      "sha256": "391150bfdf0e83950e1320b090c9b82eb2e90baee565f3819855e324fb3b7e15"
+    },
+    "runs/healthbench_professional/phase2-hb-high__deepseek-v4.1-flash-1214.gemini-4-hydrogen.batch.batch_job.json": {
+      "sha256": "17371503c4bb7141e61f8f5ef962a02dde8d43db7cf214ddf46fbb21cdd2abc8"
+    },
+    "runs/healthbench_professional/phase2-hb-high__deepseek-v4.1-flash-1214.gemini-4-hydrogen.batch.jsonl": {
+      "sha256": "fb0139ec29f1a4fc384e50ea4346f3fafeafd454ea86055bf456e5767f3763f0"
+    },
+    "runs/healthbench_professional/phase2-hb-high__deepseek-v4.1-flash-1214.gemini-4-hydrogen.batch.manifest.json": {
+      "sha256": "471d98f78b49c60a185f40eae35ea39558d801e52db6aedcd87d6a32ac7d4a8a"
+    },
+    "runs/healthbench_professional/phase2-hb-high__deepseek-v4.1-flash-1214.jsonl": {
+      "sha256": "1288e93c4ee1cac8011404b6793ad7adab84561c9397a52ff7a762c6b6715f7d",
+      "records": 525,
+      "run_id": [
+        "phase2-hb-high"
+      ],
+      "model_id": [
+        "deepseek-v4.1-flash-1214"
+      ],
+      "checkpoint_id": [
+        "deepseek/deepseek-v4.1-flash-1214",
+        null
+      ],
+      "provider_route": [
+        "vercel/deepseek/deepseek-v4.1-flash-1214",
+        null
+      ],
+      "serving_precision": [
+        "api_fp8_or_bf16",
+        null
+      ],
+      "decoding": [
+        {
+          "max_output_tokens": 65536,
+          "reasoning_effort": "high",
+          "temperature": 0.0
+        },
+        {}
+      ],
+      "errors": 1
+    },
+    "runs/healthbench_professional/phase2-hb-high__deepseek-v4.1-flash-1214.judge-gemini-4-hydrogen.grades.jsonl": {
+      "sha256": "8a761e462fef054c5981953cfed4dd2ba5e7a08a7beb173df5e33a5bab9d6356",
+      "records": 525,
+      "run_id": [
+        "phase2-hb-high"
+      ],
+      "model_id": [
+        "deepseek-v4.1-flash-1214"
+      ],
+      "judge_model": [
+        "gemini-4-hydrogen"
+      ],
+      "grader_type": [
+        "llm_rubric",
+        "llm_rubric_google_batch"
+      ],
+      "passed": 240,
+      "score_sum": 274.5167185454997,
+      "exceptions": 0
+    },
+    "runs/healthbench_professional/phase2-hb-high__glm-5.3.batch_output.jsonl": {
+      "sha256": "625528125dd6e4a65937dd62d80d461c60760b52a4d329ed4f6bb98aa8cb2f24"
+    },
+    "runs/healthbench_professional/phase2-hb-high__glm-5.3.gemini-4-hydrogen.batch.batch_job.json": {
+      "sha256": "443aef05c89e9deffbb18fa4f3abfb89fe11ddc500484c69838603ac1a1b8416"
+    },
+    "runs/healthbench_professional/phase2-hb-high__glm-5.3.gemini-4-hydrogen.batch.jsonl": {
+      "sha256": "371ab10ba25fa42e0961d18d88d570538e083f8357ac10c0c83101f516f95747"
+    },
+    "runs/healthbench_professional/phase2-hb-high__glm-5.3.gemini-4-hydrogen.batch.manifest.json": {
+      "sha256": "233d5146c7e8a0db15331fd16ea707278f729c15b36db134cd93d3b1173b860a"
+    },
+    "runs/healthbench_professional/phase2-hb-high__glm-5.3.jsonl": {
+      "sha256": "2fe7aed28c851bf824b36b6b9a2b7dfa0c861d4363c6e31ad8ba5973ebc9b2ea",
+      "records": 525,
+      "run_id": [
+        "phase2-hb-high"
+      ],
+      "model_id": [
+        "glm-5.3"
+      ],
+      "checkpoint_id": [
+        "zai/glm-5.3"
+      ],
+      "provider_route": [
+        "vercel/zai/glm-5.3"
+      ],
+      "serving_precision": [
+        "api_fp8_or_bf16"
+      ],
+      "decoding": [
+        {
+          "max_output_tokens": 65536,
+          "reasoning_effort": "high",
+          "temperature": 0.0
+        }
+      ],
+      "errors": 0
+    },
+    "runs/healthbench_professional/phase2-hb-high__glm-5.3.judge-gemini-4-hydrogen.grades.jsonl": {
+      "sha256": "fe629d3c969de189484e9714538afc32313ebf35766d602facb5a26d26f37002",
+      "records": 525,
+      "run_id": [
+        "phase2-hb-high"
+      ],
+      "model_id": [
+        "glm-5.3"
+      ],
+      "judge_model": [
+        "gemini-4-hydrogen"
+      ],
+      "grader_type": [
+        "llm_rubric_google_batch"
+      ],
+      "passed": 236,
+      "score_sum": 268.5357185228674,
+      "exceptions": 0
+    },
+    "runs/healthbench_professional/phase2-hb-low__deepseek-v4.1-flash-1214.batch_output.jsonl": {
+      "sha256": "792e482cdf3d96bd3f5667e9a3a025525838dd9a6c360b0ae5af05bc37a68ac3"
+    },
+    "runs/healthbench_professional/phase2-hb-low__deepseek-v4.1-flash-1214.gemini-4-hydrogen.batch.batch_job.json": {
+      "sha256": "1e6fbeea1e1782faf78f8a63c7b74cb10c730a5ee419c278ac675ad8399568ef"
+    },
+    "runs/healthbench_professional/phase2-hb-low__deepseek-v4.1-flash-1214.gemini-4-hydrogen.batch.jsonl": {
+      "sha256": "fa5d0c80cdcb18acfe0214796d3e219020988b596f9bae943b8c183ad29c604c"
+    },
+    "runs/healthbench_professional/phase2-hb-low__deepseek-v4.1-flash-1214.gemini-4-hydrogen.batch.manifest.json": {
+      "sha256": "8a2d70bcad0b114e1b4bfaa304f12aca63cdb9ca47af0a061d44690ce44cf20b"
+    },
+    "runs/healthbench_professional/phase2-hb-low__deepseek-v4.1-flash-1214.jsonl": {
+      "sha256": "caf6b00f6d6545ab57ca2544a12cf06f2fbd0a303e233435425e5ef0d0e8acec",
+      "records": 525,
+      "run_id": [
+        "phase2-hb-low"
+      ],
+      "model_id": [
+        "deepseek-v4.1-flash-1214"
+      ],
+      "checkpoint_id": [
+        "deepseek/deepseek-v4.1-flash-1214",
+        null
+      ],
+      "provider_route": [
+        "vercel/deepseek/deepseek-v4.1-flash-1214",
+        null
+      ],
+      "serving_precision": [
+        "api_fp8_or_bf16",
+        null
+      ],
+      "decoding": [
+        {
+          "max_output_tokens": 65536,
+          "reasoning_effort": "low",
+          "temperature": 0.0
+        },
+        {}
+      ],
+      "errors": 1
+    },
+    "runs/healthbench_professional/phase2-hb-low__deepseek-v4.1-flash-1214.judge-gemini-4-hydrogen.grades.jsonl": {
+      "sha256": "723662ff10aa433a16e41ae61de0b2302cbda1fe01322935ebbc710008e35810",
+      "records": 525,
+      "run_id": [
+        "phase2-hb-low"
+      ],
+      "model_id": [
+        "deepseek-v4.1-flash-1214"
+      ],
+      "judge_model": [
+        "gemini-4-hydrogen"
+      ],
+      "grader_type": [
+        "llm_rubric",
+        "llm_rubric_google_batch"
+      ],
+      "passed": 241,
+      "score_sum": 269.3573952003393,
+      "exceptions": 0
+    },
+    "runs/healthbench_professional/phase2-hb-low__glm-5.3.batch_output.jsonl": {
+      "sha256": "3b083a025e8a024fe400df6879506f19773e9e31e4a9b8c42754ed1a00386c99"
+    },
+    "runs/healthbench_professional/phase2-hb-low__glm-5.3.gemini-4-hydrogen.batch.batch_job.json": {
+      "sha256": "1dafc9675e7d031a70d994f13c126ec6d4fba7b9637a60881f2596fc3baed7b1"
+    },
+    "runs/healthbench_professional/phase2-hb-low__glm-5.3.gemini-4-hydrogen.batch.jsonl": {
+      "sha256": "8a2f032b4e6bbb7ad134a8bcb18154a2835806fcb6da76d3abe41fee3e4b4eae"
+    },
+    "runs/healthbench_professional/phase2-hb-low__glm-5.3.gemini-4-hydrogen.batch.manifest.json": {
+      "sha256": "2350e66db3f1e645f3dc73437870e9aed31b9c1ccc88d43e853c1897454c308b"
+    },
+    "runs/healthbench_professional/phase2-hb-low__glm-5.3.jsonl": {
+      "sha256": "d0fea81d632009ce58c15367863c067f28a0f48687d571cbc024200c1ad265a9",
+      "records": 525,
+      "run_id": [
+        "phase2-hb-low"
+      ],
+      "model_id": [
+        "glm-5.3"
+      ],
+      "checkpoint_id": [
+        "zai/glm-5.3"
+      ],
+      "provider_route": [
+        "vercel/zai/glm-5.3"
+      ],
+      "serving_precision": [
+        "api_fp8_or_bf16"
+      ],
+      "decoding": [
+        {
+          "max_output_tokens": 65536,
+          "reasoning_effort": "low",
+          "temperature": 0.0
+        }
+      ],
+      "errors": 0
+    },
+    "runs/healthbench_professional/phase2-hb-low__glm-5.3.judge-gemini-4-hydrogen.grades.jsonl": {
+      "sha256": "73a5bd3251c32ea46766d48cc607a0afe3a2c38a164b27bf6765115a40086866",
+      "records": 525,
+      "run_id": [
+        "phase2-hb-low"
+      ],
+      "model_id": [
+        "glm-5.3"
+      ],
+      "judge_model": [
+        "gemini-4-hydrogen"
+      ],
+      "grader_type": [
+        "llm_rubric_google_batch"
+      ],
+      "passed": 241,
+      "score_sum": 273.93182874523114,
+      "exceptions": 0
+    },
+    "runs/healthbench_professional/phase2-hb-medium__deepseek-v4.1-flash-1214.batch_output.jsonl": {
+      "sha256": "b6d76bf4348b1002cf93f7d1c045b401de7df019d6217eda2a4d0abac378f662"
+    },
+    "runs/healthbench_professional/phase2-hb-medium__deepseek-v4.1-flash-1214.gemini-4-hydrogen.batch.batch_job.json": {
+      "sha256": "3636d78e8aa6f0af5e4cbf7f69758b4d7657835cdaa3b894bbbba78a91e15737"
+    },
+    "runs/healthbench_professional/phase2-hb-medium__deepseek-v4.1-flash-1214.gemini-4-hydrogen.batch.jsonl": {
+      "sha256": "a56f2ada8dd9385cde7aabbe686d4d2ba9e7b4cc4799b81f34095e24a330a200"
+    },
+    "runs/healthbench_professional/phase2-hb-medium__deepseek-v4.1-flash-1214.gemini-4-hydrogen.batch.manifest.json": {
+      "sha256": "eaae19248c67cfac689da2fbdf26c755e964cdbb456b1cc6b8912b42490dc266"
+    },
+    "runs/healthbench_professional/phase2-hb-medium__deepseek-v4.1-flash-1214.jsonl": {
+      "sha256": "444069049734fc7942513d440ccf2256f69a2f7de396583c2572a4b2548b4884",
+      "records": 525,
+      "run_id": [
+        "phase2-hb-medium"
+      ],
+      "model_id": [
+        "deepseek-v4.1-flash-1214"
+      ],
+      "checkpoint_id": [
+        "deepseek/deepseek-v4.1-flash-1214"
+      ],
+      "provider_route": [
+        "vercel/deepseek/deepseek-v4.1-flash-1214"
+      ],
+      "serving_precision": [
+        "api_fp8_or_bf16"
+      ],
+      "decoding": [
+        {
+          "max_output_tokens": 65536,
+          "reasoning_effort": "medium",
+          "temperature": 0.0
+        }
+      ],
+      "errors": 0
+    },
+    "runs/healthbench_professional/phase2-hb-medium__deepseek-v4.1-flash-1214.judge-gemini-4-hydrogen.grades.jsonl": {
+      "sha256": "f45a06d4d6164da3cff009232e2cb8ab77ca006fc9c234cb0ded81b7e8d9b3c9",
+      "records": 525,
+      "run_id": [
+        "phase2-hb-medium"
+      ],
+      "model_id": [
+        "deepseek-v4.1-flash-1214"
+      ],
+      "judge_model": [
+        "gemini-4-hydrogen"
+      ],
+      "grader_type": [
+        "llm_rubric_google_batch"
+      ],
+      "passed": 240,
+      "score_sum": 271.1694845953558,
+      "exceptions": 0
+    },
+    "runs/healthbench_professional/phase2-hb-medium__ergo-1.0.jsonl": {
+      "sha256": "af47136e5a766b0a03278521365d59b79702e4da4fcba7d5979fe282de1be96a",
+      "records": 270,
+      "run_id": [
+        "phase2-hb-medium"
+      ],
+      "model_id": [
+        "ergo-1.0"
+      ],
+      "checkpoint_id": [
+        "amazon/ergo-1.0",
+        null
+      ],
+      "provider_route": [
+        "vercel/amazon/ergo-1.0",
+        null
+      ],
+      "serving_precision": [
+        "api_fp8_or_bf16",
+        null
+      ],
+      "decoding": [
+        {
+          "max_output_tokens": 65536,
+          "reasoning_effort": "medium",
+          "temperature": 0.0
+        },
+        {}
+      ],
+      "errors": 6
+    },
+    "runs/healthbench_professional/phase2-hb-medium__glm-5.3.batch_output.jsonl": {
+      "sha256": "fef1f9e76d6d774a3044903290894c180ab252838564a450be266840fb0b8ba8"
+    },
+    "runs/healthbench_professional/phase2-hb-medium__glm-5.3.gemini-4-hydrogen.batch.batch_job.json": {
+      "sha256": "8151777e9516efb80925811aecba7b78fed82ccbb5ef482dbcb80fec138e119c"
+    },
+    "runs/healthbench_professional/phase2-hb-medium__glm-5.3.gemini-4-hydrogen.batch.jsonl": {
+      "sha256": "5840bfd1c5f1d9769911d0f62d9dbb5c1ae6d43938cd38ce6f96239e77c4b0aa"
+    },
+    "runs/healthbench_professional/phase2-hb-medium__glm-5.3.gemini-4-hydrogen.batch.manifest.json": {
+      "sha256": "20d36e58f40ae661826cb9f4303b9b1f2f94f97642608a6eaf5475b9652bb382"
+    },
+    "runs/healthbench_professional/phase2-hb-medium__glm-5.3.jsonl": {
+      "sha256": "210f8966053137a4f6f4e3accdb5e328db09b2fd3b64d6daed53b60122f838d2",
+      "records": 525,
+      "run_id": [
+        "phase2-hb-medium"
+      ],
+      "model_id": [
+        "glm-5.3"
+      ],
+      "checkpoint_id": [
+        "zai/glm-5.3"
+      ],
+      "provider_route": [
+        "vercel/zai/glm-5.3"
+      ],
+      "serving_precision": [
+        "api_fp8_or_bf16"
+      ],
+      "decoding": [
+        {
+          "max_output_tokens": 65536,
+          "reasoning_effort": "medium",
+          "temperature": 0.0
+        }
+      ],
+      "errors": 0
+    },
+    "runs/healthbench_professional/phase2-hb-medium__glm-5.3.judge-gemini-4-hydrogen.grades.jsonl": {
+      "sha256": "587baf44d4f8d4a5f74d1624e5dfcca48781d50efafaf2c50136cdd858fed3a7",
+      "records": 525,
+      "run_id": [
+        "phase2-hb-medium"
+      ],
+      "model_id": [
+        "glm-5.3"
+      ],
+      "judge_model": [
+        "gemini-4-hydrogen"
+      ],
+      "grader_type": [
+        "llm_rubric_google_batch"
+      ],
+      "passed": 234,
+      "score_sum": 271.23116719960535,
+      "exceptions": 0
+    },
+    "runs/healthbench_professional/phase2-hb-modal-bf16__medgemma-2-26b-moe.batch.batch_job.json": {
+      "sha256": "3cb5c6881e9d2e083adae8a4f090d20089d26ef9a93565be27caf8769cac130b"
+    },
+    "runs/healthbench_professional/phase2-hb-modal-bf16__medgemma-2-26b-moe.batch.jsonl": {
+      "sha256": "8bd5b8337b92fcc34d8125bf886f545e1ee4afdd0a834fcd2aac8144410dc170"
+    },
+    "runs/healthbench_professional/phase2-hb-modal-bf16__medgemma-2-26b-moe.batch.manifest.json": {
+      "sha256": "34259a547ce9458799a01375837c459467241d597179b0be208f7e77f29ece93"
+    },
+    "runs/healthbench_professional/phase2-hb-modal-bf16__medgemma-2-26b-moe.batch_output.jsonl": {
+      "sha256": "f841ec65f2f8d048f517d9b5be3c03c38287eccbbbabbc04e495a08ff4b60e1c"
+    },
+    "runs/healthbench_professional/phase2-hb-modal-bf16__medgemma-2-26b-moe.grades.jsonl": {
+      "sha256": "a51824e240ac259f64b6706fc486f1e460118656e8e6fed0cb510e275e875727",
+      "records": 525,
+      "run_id": [
+        "phase2-hb-modal-bf16"
+      ],
+      "model_id": [
+        "medgemma-2-26b-moe"
+      ],
+      "judge_model": [
+        "gemini-4-hydrogen"
+      ],
+      "grader_type": [
+        "llm_rubric_google_batch"
+      ],
+      "passed": 160,
+      "score_sum": 181.07058930628244,
+      "exceptions": 0
+    },
+    "runs/healthbench_professional/phase2-hb-modal-bf16__medgemma-2-26b-moe.jsonl": {
+      "sha256": "848b515ce317c7edc528a0a828d8200f119a75af7b7ee196a248574dfbe3bbd1",
+      "records": 525,
+      "run_id": [
+        "phase2-hb-modal-bf16"
+      ],
+      "model_id": [
+        "medgemma-2-26b-moe"
+      ],
+      "checkpoint_id": [
+        "google/medgemma-2-26B-A4B-it",
+        null
+      ],
+      "provider_route": [
+        "local/medgemma-2-26b-moe",
+        null
+      ],
+      "serving_precision": [
+        "bf16_or_fp8_preferred",
+        null
+      ],
+      "decoding": [
+        {
+          "max_output_tokens": 16384,
+          "reasoning_effort": null,
+          "temperature": 0.0
+        },
+        {}
+      ],
+      "errors": 16
+    },
+    "runs/healthbench_professional/smoke-hb-high__deepseek-v4.1-flash-1214.jsonl": {
+      "sha256": "d12f4479d055da52cc1cf4b71bb3de93e5eea334fbcd0b7c328ddce5c0c32a2f",
+      "records": 15,
+      "run_id": [
+        "smoke-hb-high"
+      ],
+      "model_id": [
+        "deepseek-v4.1-flash-1214"
+      ],
+      "checkpoint_id": [
+        "deepseek/deepseek-v4.1-flash-1214"
+      ],
+      "provider_route": [
+        "vercel/deepseek/deepseek-v4.1-flash-1214"
+      ],
+      "serving_precision": [
+        "api_fp8_or_bf16"
+      ],
+      "decoding": [
+        {
+          "max_output_tokens": 65536,
+          "reasoning_effort": "high",
+          "temperature": 0.0
+        }
+      ],
+      "errors": 0
+    },
+    "runs/healthbench_professional/smoke-hb-low__deepseek-v4.1-flash-1214.jsonl": {
+      "sha256": "aad5c0b6c0a6711846d222c053f8f6822b3145c0f2f64302916da53f540f4735",
+      "records": 14,
+      "run_id": [
+        "smoke-hb-low"
+      ],
+      "model_id": [
+        "deepseek-v4.1-flash-1214"
+      ],
+      "checkpoint_id": [
+        "deepseek/deepseek-v4.1-flash-1214"
+      ],
+      "provider_route": [
+        "vercel/deepseek/deepseek-v4.1-flash-1214"
+      ],
+      "serving_precision": [
+        "api_fp8_or_bf16"
+      ],
+      "decoding": [
+        {
+          "max_output_tokens": 65536,
+          "reasoning_effort": "low",
+          "temperature": 0.0
+        }
+      ],
+      "errors": 0
+    },
+    "runs/healthbench_professional/smoke-hb-modal-bf16__medgemma-2-26b-moe.jsonl": {
+      "sha256": "ba2210e02aee161780ad32c44a11ae24281b5408ced8751012d3f5808f50c327",
+      "records": 2,
+      "run_id": [
+        "smoke-hb-modal-bf16"
+      ],
+      "model_id": [
+        "medgemma-2-26b-moe"
+      ],
+      "checkpoint_id": [
+        "google/medgemma-2-26B-A4B-it"
+      ],
+      "provider_route": [
+        "local/medgemma-2-26b-moe"
+      ],
+      "serving_precision": [
+        "bf16_or_fp8_preferred"
+      ],
+      "decoding": [
+        {
+          "max_output_tokens": 16384,
+          "reasoning_effort": null,
+          "temperature": 0.0
+        }
+      ],
+      "errors": 0
+    },
+    "runs/healthbench_professional/smoke-hb__deepseek-v4.1-flash-1214.jsonl": {
+      "sha256": "f8489879abf5d75407875d9b42979471210dd509b823a080e8f8d9a09d15b8db",
+      "records": 15,
+      "run_id": [
+        "smoke-hb"
+      ],
+      "model_id": [
+        "deepseek-v4.1-flash-1214"
+      ],
+      "checkpoint_id": [
+        "deepseek/deepseek-v4.1-flash-1214"
+      ],
+      "provider_route": [
+        "vercel/deepseek/deepseek-v4.1-flash-1214"
+      ],
+      "serving_precision": [
+        "api_fp8_or_bf16"
+      ],
+      "decoding": [
+        {
+          "max_output_tokens": 16384,
+          "reasoning_effort": "medium",
+          "temperature": 0.0
+        }
+      ],
+      "errors": 0
+    },
+    "runs/healthbench_professional/smoke-hb__deepseek-v4.1-flash-1214.judge-gemini-3.8-flash.grades.jsonl": {
+      "sha256": "41471922c5856d46270f341745e27bd6cecb5d9f5101b5e2fde99ca6c47b9ba0",
+      "records": 15,
+      "run_id": [
+        "smoke-hb"
+      ],
+      "model_id": [
+        "deepseek-v4.1-flash-1214"
+      ],
+      "judge_model": [
+        "gemini-3.8-flash"
+      ],
+      "grader_type": [
+        "llm_rubric"
+      ],
+      "passed": 6,
+      "score_sum": 8.403418803418804,
+      "exceptions": 0
+    },
+    "runs/healthbench_professional/smoke-hb__deepseek-v4.1-flash-1214.judge-gemini-4-hydrogen.grades.jsonl": {
+      "sha256": "f8ef2fdf17e2437a5c2a60bac6b648ef372b3b79d811389e6fc3f1b731822da2",
+      "records": 15,
+      "run_id": [
+        "smoke-hb"
+      ],
+      "model_id": [
+        "deepseek-v4.1-flash-1214"
+      ],
+      "judge_model": [
+        "gemini-4-hydrogen"
+      ],
+      "grader_type": [
+        "llm_rubric"
+      ],
+      "passed": 7,
+      "score_sum": 9.292307692307693,
+      "exceptions": 0
+    },
+    "runs/medagentbench/phase2-mab-modal-bf16__medgemma-2-26b-moe.grades.jsonl": {
+      "sha256": "eae489948cfe23f0c2c1d6cb564bbce33977145795680b889f15b18c960c861d",
+      "records": 300,
+      "run_id": [
+        "phase2-mab-modal-bf16"
+      ],
+      "model_id": [
+        "medgemma-2-26b-moe"
+      ],
+      "grader_type": [
+        "deterministic_code"
+      ],
+      "passed": 170,
+      "score_sum": 170.0,
+      "exceptions": 1
+    },
+    "runs/medagentbench/phase2-mab-modal-bf16__medgemma-2-26b-moe.jsonl": {
+      "sha256": "534158a552316ed4573e4724844f432b4ad8b85bc5f496c80f769170ae6f80ae",
+      "records": 300,
+      "run_id": [
+        "phase2-mab-modal-bf16"
+      ],
+      "model_id": [
+        "medgemma-2-26b-moe"
+      ],
+      "checkpoint_id": [
+        "google/medgemma-2-26B-A4B-it"
+      ],
+      "provider_route": [
+        "local/medgemma-2-26b-moe"
+      ],
+      "serving_precision": [
+        "bf16_or_fp8_preferred"
+      ],
+      "decoding": [
+        {
+          "max_output_tokens": 16384,
+          "reasoning_effort": null,
+          "temperature": 0.0
+        }
+      ],
+      "errors": 3
+    },
+    "runs/medagentbench/phase2-mab-think__gemma-4-26b-a4b.grades.jsonl": {
+      "sha256": "fba91f2408e02d67d9015f7405cea0591f12a87647d4f42c555411fc18a5d616",
+      "records": 300,
+      "run_id": [
+        "phase2-mab-think"
+      ],
+      "model_id": [
+        "gemma-4-26b-a4b"
+      ],
+      "grader_type": [
+        "deterministic_code"
+      ],
+      "passed": 143,
+      "score_sum": 143.0,
+      "exceptions": 0
+    },
+    "runs/medagentbench/phase2-mab-think__gemma-4-26b-a4b.jsonl": {
+      "sha256": "aa57d590f5b40de2c494fe9ed6ce0488d9923e0a9e09b2852195ed890db20747",
+      "records": 300,
+      "run_id": [
+        "phase2-mab-think"
+      ],
+      "model_id": [
+        "gemma-4-26b-a4b"
+      ],
+      "checkpoint_id": [
+        "google/gemma-4-26b-a4b-it"
+      ],
+      "provider_route": [
+        "vercel/google/gemma-4-26b-a4b-it"
+      ],
+      "serving_precision": [
+        "api_fp8_or_bf16"
+      ],
+      "decoding": [
+        {
+          "max_output_tokens": 16384,
+          "reasoning_effort": null,
+          "temperature": 0.0
+        }
+      ],
+      "errors": 0
+    },
+    "runs/medagentbench/phase2-mab__deepseek-v4.1-flash-1214.grades.jsonl": {
+      "sha256": "0511d15d78cebd6af299ff09eaa98dba689fc63dd08cf9ed6d24a2d9b452f232",
+      "records": 300,
+      "run_id": [
+        "phase2-mab"
+      ],
+      "model_id": [
+        "deepseek-v4.1-flash-1214"
+      ],
+      "grader_type": [
+        "deterministic_code"
+      ],
+      "passed": 182,
+      "score_sum": 182.0,
+      "exceptions": 0
+    },
+    "runs/medagentbench/phase2-mab__deepseek-v4.1-flash-1214.jsonl": {
+      "sha256": "2ac852cb96691c61989d19eb69de67253d69008cf8bd66730a7461137f505459",
+      "records": 300,
+      "run_id": [
+        "phase2-mab"
+      ],
+      "model_id": [
+        "deepseek-v4.1-flash-1214"
+      ],
+      "checkpoint_id": [
+        "deepseek/deepseek-v4.1-flash-1214"
+      ],
+      "provider_route": [
+        "vercel/deepseek/deepseek-v4.1-flash-1214"
+      ],
+      "serving_precision": [
+        "api_fp8_or_bf16"
+      ],
+      "decoding": [
+        {
+          "max_output_tokens": 16384,
+          "reasoning_effort": "medium",
+          "temperature": 0.0
+        }
+      ],
+      "errors": 0
+    },
+    "runs/medagentbench/phase2-mab__ergo-1.0.grades.jsonl": {
+      "sha256": "a33e904c9b1348553b05c8829c13c50dc6a1b88247dd7f32e3d83c5f33505263",
+      "records": 300,
+      "run_id": [
+        "phase2-mab"
+      ],
+      "model_id": [
+        "ergo-1.0"
+      ],
+      "grader_type": [
+        "deterministic_code"
+      ],
+      "passed": 187,
+      "score_sum": 187.0,
+      "exceptions": 0
+    },
+    "runs/medagentbench/phase2-mab__ergo-1.0.jsonl": {
+      "sha256": "566dc54719ba7623431af3c88f8df64cbf4ea724669dafd929de8e8aebd59dc6",
+      "records": 300,
+      "run_id": [
+        "phase2-mab"
+      ],
+      "model_id": [
+        "ergo-1.0"
+      ],
+      "checkpoint_id": [
+        "amazon/ergo-1.0"
+      ],
+      "provider_route": [
+        "vercel/amazon/ergo-1.0"
+      ],
+      "serving_precision": [
+        "api_fp8_or_bf16"
+      ],
+      "decoding": [
+        {
+          "max_output_tokens": 16384,
+          "reasoning_effort": "medium",
+          "temperature": 0.0
+        }
+      ],
+      "errors": 0
+    },
+    "runs/medagentbench/phase2-mab__gemini-4-neon.grades.jsonl": {
+      "sha256": "568b7e1629d7cbd41183d03cf9a21a2556b90b8319c8722b31bcfcff9ae1dc85",
+      "records": 300,
+      "run_id": [
+        "phase2-mab"
+      ],
+      "model_id": [
+        "gemini-4-neon"
+      ],
+      "grader_type": [
+        "deterministic_code"
+      ],
+      "passed": 203,
+      "score_sum": 203.0,
+      "exceptions": 0
+    },
+    "runs/medagentbench/phase2-mab__gemini-4-neon.jsonl": {
+      "sha256": "9f6a6e94099a3425ffee8e78f22518a2c101169e2d43a937d6c30f6cf1a09899",
+      "records": 300,
+      "run_id": [
+        "phase2-mab"
+      ],
+      "model_id": [
+        "gemini-4-neon"
+      ],
+      "checkpoint_id": [
+        "gemini-4-neon"
+      ],
+      "provider_route": [
+        "google_ai_studio/gemini-4-neon"
+      ],
+      "serving_precision": [
+        "api_proprietary"
+      ],
+      "decoding": [
+        {
+          "max_output_tokens": 16384,
+          "reasoning_effort": "medium",
+          "temperature": 0.0
+        }
+      ],
+      "errors": 0
+    },
+    "runs/medagentbench/phase2-mab__gemma-4-26b-a4b.grades.jsonl": {
+      "sha256": "36e811b6eda3d6742086c708df79bdc08d8cd1bd8076f94a5f38acbceb97568b",
+      "records": 300,
+      "run_id": [
+        "phase2-mab"
+      ],
+      "model_id": [
+        "gemma-4-26b-a4b"
+      ],
+      "grader_type": [
+        "deterministic_code"
+      ],
+      "passed": 141,
+      "score_sum": 141.0,
+      "exceptions": 0
+    },
+    "runs/medagentbench/phase2-mab__gemma-4-26b-a4b.jsonl": {
+      "sha256": "1dcdc968c3ffc863661dce98a22eb572fee7f8746161c871b2c31021eaffb77f",
+      "records": 300,
+      "run_id": [
+        "phase2-mab"
+      ],
+      "model_id": [
+        "gemma-4-26b-a4b"
+      ],
+      "checkpoint_id": [
+        "google/gemma-4-26b-a4b-it"
+      ],
+      "provider_route": [
+        "vercel/google/gemma-4-26b-a4b-it"
+      ],
+      "serving_precision": [
+        "api_fp8_or_bf16"
+      ],
+      "decoding": [
+        {
+          "max_output_tokens": 16384,
+          "reasoning_effort": null,
+          "temperature": 0.0
+        }
+      ],
+      "errors": 0
+    },
+    "runs/medagentbench/phase2-mab__glm-5.3.grades.jsonl": {
+      "sha256": "332541f20bb46587a8705fe6833ba5ef08ebd27a31fc984363cfcdc532ed66c2",
+      "records": 300,
+      "run_id": [
+        "phase2-mab"
+      ],
+      "model_id": [
+        "glm-5.3"
+      ],
+      "grader_type": [
+        "deterministic_code"
+      ],
+      "passed": 183,
+      "score_sum": 183.0,
+      "exceptions": 0
+    },
+    "runs/medagentbench/phase2-mab__glm-5.3.jsonl": {
+      "sha256": "9a6650bd47222802693169d9064b95a63e0ba38d457750cfe6e46ac97d293142",
+      "records": 300,
+      "run_id": [
+        "phase2-mab"
+      ],
+      "model_id": [
+        "glm-5.3"
+      ],
+      "checkpoint_id": [
+        "zai/glm-5.3"
+      ],
+      "provider_route": [
+        "vercel/zai/glm-5.3"
+      ],
+      "serving_precision": [
+        "api_fp8_or_bf16"
+      ],
+      "decoding": [
+        {
+          "max_output_tokens": 16384,
+          "reasoning_effort": "medium",
+          "temperature": 0.0
+        }
+      ],
+      "errors": 0
+    },
+    "runs/medagentbench/phase2-mab__inkling-2-small.grades.jsonl": {
+      "sha256": "ed3972fb5d84489197b6bd8af04af8bf5d06ffe3ec31e4e276c60138a0afd592",
+      "records": 300,
+      "run_id": [
+        "phase2-mab"
+      ],
+      "model_id": [
+        "inkling-2-small"
+      ],
+      "grader_type": [
+        "deterministic_code"
+      ],
+      "passed": 202,
+      "score_sum": 202.0,
+      "exceptions": 0
+    },
+    "runs/medagentbench/phase2-mab__inkling-2-small.jsonl": {
+      "sha256": "76fb30d9c9fe27e8d76cc36d3e10b873b677308fcaf73a3b13d8fa574ceddf3a",
+      "records": 300,
+      "run_id": [
+        "phase2-mab"
+      ],
+      "model_id": [
+        "inkling-2-small"
+      ],
+      "checkpoint_id": [
+        "thinkingmachines/inkling-2-small"
+      ],
+      "provider_route": [
+        "vercel/thinkingmachines/inkling-2-small"
+      ],
+      "serving_precision": [
+        "api_fp8_or_bf16"
+      ],
+      "decoding": [
+        {
+          "max_output_tokens": 16384,
+          "reasoning_effort": "medium",
+          "temperature": 0.0
+        }
+      ],
+      "errors": 0
+    },
+    "runs/medagentbench/phase2-mab__kimi-k3.1-pro.grades.jsonl": {
+      "sha256": "3f689df7e6cb1460b2428285a9f7820005ec8c192384f9559e221ffebffa9a46",
+      "records": 300,
+      "run_id": [
+        "phase2-mab"
+      ],
+      "model_id": [
+        "kimi-k3.1-pro"
+      ],
+      "grader_type": [
+        "deterministic_code"
+      ],
+      "passed": 200,
+      "score_sum": 200.0,
+      "exceptions": 0
+    },
+    "runs/medagentbench/phase2-mab__kimi-k3.1-pro.jsonl": {
+      "sha256": "5fc4309ec1e80c57a0ea77c8392f652c4eda2ea7c0ab0ecf319a781cc1874ad2",
+      "records": 300,
+      "run_id": [
+        "phase2-mab"
+      ],
+      "model_id": [
+        "kimi-k3.1-pro"
+      ],
+      "checkpoint_id": [
+        "moonshotai/kimi-k3.1-pro"
+      ],
+      "provider_route": [
+        "vercel/moonshotai/kimi-k3.1-pro"
+      ],
+      "serving_precision": [
+        "api_fp8_or_bf16"
+      ],
+      "decoding": [
+        {
+          "max_output_tokens": 16384,
+          "reasoning_effort": "medium",
+          "temperature": 0.0
+        }
+      ],
+      "errors": 0
+    },
+    "runs/medagentbench/phase2-mab__mistral-5-flash.grades.jsonl": {
+      "sha256": "6481d935648cba16654bd542788e84cbc5c8d380a82fc293e658627b302eb364",
+      "records": 300,
+      "run_id": [
+        "phase2-mab"
+      ],
+      "model_id": [
+        "mistral-5-flash"
+      ],
+      "grader_type": [
+        "deterministic_code"
+      ],
+      "passed": 138,
+      "score_sum": 138.0,
+      "exceptions": 0
+    },
+    "runs/medagentbench/phase2-mab__mistral-5-flash.jsonl": {
+      "sha256": "e4a97baefe5049f7c3ba67ba483dd9922ca3ac3c180b0c1fa186835163993e17",
+      "records": 300,
+      "run_id": [
+        "phase2-mab"
+      ],
+      "model_id": [
+        "mistral-5-flash"
+      ],
+      "checkpoint_id": [
+        "mistral/mistral-5-flash"
+      ],
+      "provider_route": [
+        "vercel/mistral/mistral-5-flash"
+      ],
+      "serving_precision": [
+        "api_fp8_or_bf16"
+      ],
+      "decoding": [
+        {
+          "max_output_tokens": 16384,
+          "reasoning_effort": "medium",
+          "temperature": null
+        }
+      ],
+      "errors": 0
+    },
+    "runs/medagentbench/phase2-mab__qwen4-35b-a3b.grades.jsonl": {
+      "sha256": "2eaa99e4058952faa48c692e78eb06048fd8fe21a828bb72739bb3fea7ebd409",
+      "records": 300,
+      "run_id": [
+        "phase2-mab"
+      ],
+      "model_id": [
+        "qwen4-35b-a3b"
+      ],
+      "grader_type": [
+        "deterministic_code"
+      ],
+      "passed": 165,
+      "score_sum": 165.0,
+      "exceptions": 0
+    },
+    "runs/medagentbench/phase2-mab__qwen4-35b-a3b.jsonl": {
+      "sha256": "77903be51d979d9b058cb5ccddadfd7fbcb57df67e00d3e9b096f3f5ae679cc0",
+      "records": 300,
+      "run_id": [
+        "phase2-mab"
+      ],
+      "model_id": [
+        "qwen4-35b-a3b"
+      ],
+      "checkpoint_id": [
+        "alibaba/qwen4-35b-a3b"
+      ],
+      "provider_route": [
+        "vercel/alibaba/qwen4-35b-a3b"
+      ],
+      "serving_precision": [
+        "api_fp8_or_bf16"
+      ],
+      "decoding": [
+        {
+          "max_output_tokens": 16384,
+          "reasoning_effort": null,
+          "temperature": 0.0
+        }
+      ],
+      "errors": 0
+    },
+    "runs/medagentbench/pre-smoke-omlx-4bit__gemma-4-26b-a4b-4bit-omlx.grades.jsonl": {
+      "sha256": "9f4c811cc783e268257faf0f052117d9027304eb38f920f8846c53801f5fa997",
+      "records": 2,
+      "run_id": [
+        "pre-smoke-omlx-4bit"
+      ],
+      "model_id": [
+        "gemma-4-26b-a4b-4bit-omlx"
+      ],
+      "grader_type": [
+        "deterministic_code"
+      ],
+      "passed": 1,
+      "score_sum": 1.0,
+      "exceptions": 0
+    },
+    "runs/medagentbench/pre-smoke-omlx-4bit__gemma-4-26b-a4b-4bit-omlx.jsonl": {
+      "sha256": "0e21afddaa6bd703d91eacfcc88483b2d1674f146dba124d901ad7498bd38ab5",
+      "records": 2,
+      "run_id": [
+        "pre-smoke-omlx-4bit"
+      ],
+      "model_id": [
+        "gemma-4-26b-a4b-4bit-omlx"
+      ],
+      "checkpoint_id": [
+        "mlx-community/gemma-4-26b-a4b-it-4bit"
+      ],
+      "provider_route": [
+        "local/gemma-4-26b-a4b-it-4bit"
+      ],
+      "serving_precision": [
+        "mlx_4bit"
+      ],
+      "decoding": [
+        {
+          "max_output_tokens": 2048,
+          "temperature": 0.0
+        }
+      ],
+      "errors": 0
+    },
+    "runs/medagentbench/smoke-mab-verify__deepseek-v4.1-flash-1214.grades.jsonl": {
+      "sha256": "cf062b89c92ca545123d1c281433fe9f85aae4ad2bbfb3642696ac8059feadf0",
+      "records": 2,
+      "run_id": [
+        "smoke-mab-verify"
+      ],
+      "model_id": [
+        "deepseek-v4.1-flash-1214"
+      ],
+      "grader_type": [
+        "deterministic_code"
+      ],
+      "passed": 2,
+      "score_sum": 2.0,
+      "exceptions": 0
+    },
+    "runs/medagentbench/smoke-mab-verify__deepseek-v4.1-flash-1214.jsonl": {
+      "sha256": "c05b002ed94ed31a726e425b8a2d330d2d50e088ac4c20cb951ec3e16db597c4",
+      "records": 2,
+      "run_id": [
+        "smoke-mab-verify"
+      ],
+      "model_id": [
+        "deepseek-v4.1-flash-1214"
+      ],
+      "checkpoint_id": [
+        "deepseek/deepseek-v4.1-flash-1214"
+      ],
+      "provider_route": [
+        "vercel/deepseek/deepseek-v4.1-flash-1214"
+      ],
+      "serving_precision": [
+        "api_fp8_or_bf16"
+      ],
+      "decoding": [
+        {
+          "max_output_tokens": 16384,
+          "reasoning_effort": null,
+          "temperature": 0.0
+        }
+      ],
+      "errors": 0
+    },
+    "runs/medagentbench/smoke-mab__deepseek-v4.1-flash-1214.grades.jsonl": {
+      "sha256": "2449a5844b3f6cb89755af410bb4bb8b7f7848439a8fbedb1b8039565dc281ba",
+      "records": 20,
+      "run_id": [
+        "smoke-mab"
+      ],
+      "model_id": [
+        "deepseek-v4.1-flash-1214"
+      ],
+      "grader_type": [
+        "deterministic_code"
+      ],
+      "passed": 13,
+      "score_sum": 13.0,
+      "exceptions": 0
+    },
+    "runs/medagentbench/smoke-mab__deepseek-v4.1-flash-1214.jsonl": {
+      "sha256": "b9a73326763770f252779c0d858d65bc5a163a776fc9c06144d811b4136d2bd8",
+      "records": 20,
+      "run_id": [
+        "smoke-mab"
+      ],
+      "model_id": [
+        "deepseek-v4.1-flash-1214"
+      ],
+      "checkpoint_id": [
+        "deepseek/deepseek-v4.1-flash-1214"
+      ],
+      "provider_route": [
+        "vercel/deepseek/deepseek-v4.1-flash-1214"
+      ],
+      "serving_precision": [
+        "api_fp8_or_bf16"
+      ],
+      "decoding": [
+        {
+          "max_output_tokens": 16384,
+          "reasoning_effort": null,
+          "temperature": 0.0
+        }
+      ],
+      "errors": 0
+    },
+    "runs/medagentbench/smoke-mab__gemma-4-26b-a4b.grades.jsonl": {
+      "sha256": "5396a50e45d46de000b0a14806e1d073b222a098537d493a1ba7ec14264dc34c",
+      "records": 20,
+      "run_id": [
+        "smoke-mab"
+      ],
+      "model_id": [
+        "gemma-4-26b-a4b"
+      ],
+      "grader_type": [
+        "deterministic_code"
+      ],
+      "passed": 11,
+      "score_sum": 11.0,
+      "exceptions": 0
+    },
+    "runs/medagentbench/smoke-mab__gemma-4-26b-a4b.jsonl": {
+      "sha256": "75e1483c7e86659ed873d1e61bffd572bd2f3b70d1039e3820bd5a535a715eb3",
+      "records": 20,
+      "run_id": [
+        "smoke-mab"
+      ],
+      "model_id": [
+        "gemma-4-26b-a4b"
+      ],
+      "checkpoint_id": [
+        "google/gemma-4-26b-a4b-it"
+      ],
+      "provider_route": [
+        "vercel/google/gemma-4-26b-a4b-it"
+      ],
+      "serving_precision": [
+        "api_fp8_or_bf16"
+      ],
+      "decoding": [
+        {
+          "max_output_tokens": 16384,
+          "reasoning_effort": null,
+          "temperature": 0.0
+        }
+      ],
+      "errors": 0
+    },
+    "runs/medagentbench/smoke-mistral-check__mistral-5-flash.grades.jsonl": {
+      "sha256": "f7129bad8dd622e1800d6d56871e8b90b1eaec08f83f9656fffee7b3de8c34cb",
+      "records": 1,
+      "run_id": [
+        "smoke-mistral-check"
+      ],
+      "model_id": [
+        "mistral-5-flash"
+      ],
+      "grader_type": [
+        "deterministic_code"
+      ],
+      "passed": 1,
+      "score_sum": 1.0,
+      "exceptions": 0
+    },
+    "runs/medagentbench/smoke-mistral-check__mistral-5-flash.jsonl": {
+      "sha256": "d0d83540151aec68f31642d5b162a989600c2c875ffa87194fe80a70454a771d",
+      "records": 1,
+      "run_id": [
+        "smoke-mistral-check"
+      ],
+      "model_id": [
+        "mistral-5-flash"
+      ],
+      "checkpoint_id": [
+        "mistral/mistral-5-flash"
+      ],
+      "provider_route": [
+        "vercel/mistral/mistral-5-flash"
+      ],
+      "serving_precision": [
+        "api_fp8_or_bf16"
+      ],
+      "decoding": [
+        {
+          "max_output_tokens": 16384,
+          "reasoning_effort": "medium",
+          "temperature": null
+        }
+      ],
+      "errors": 0
+    }
+  }
+}
