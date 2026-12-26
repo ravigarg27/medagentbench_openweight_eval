@@ -4,9 +4,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>How well do open-weight models perform on MedAgentBench?</title>
+  <title>How close are open-weight models to Gemini on MedAgentBench?</title>
   <meta name="description" content="Nine open-weight models took on Gemini 4 Neon across 300 MedAgentBench tasks. Inkling finished one task behind Gemini at about one-eighth the estimated API cost.">
-  <meta property="og:title" content="How well do open-weight models perform on MedAgentBench?">
+  <meta property="og:title" content="How close are open-weight models to Gemini on MedAgentBench?">
   <meta property="og:description" content="Nine open-weight models took on Gemini 4 Neon across 300 MedAgentBench tasks. Inkling finished one task behind Gemini at about one-eighth the estimated API cost.">
   <meta property="og:type" content="article">
   <meta property="og:url" content="https://ravigarg27.github.io/medagentbench_openweight_eval/">
@@ -683,15 +683,27 @@
       .dna-row { grid-template-columns: 1fr; gap: 4px; }
       .dna-count { text-align: left; }
     }
+    .gap-chart { margin-inline: 0; }
+    .gap-chart ul { list-style: none; padding: 0; margin: 10px 0 0; }
+    .gap-chart .gap-row { display: grid; grid-template-columns: minmax(112px, 10rem) minmax(0, 1fr) 2rem; gap: 8px; align-items: center; margin: 0; min-height: 24px; font-size: .81rem; }
+    .gap-chart .gap-row strong { text-align: right; font-variant-numeric: tabular-nums; }
+    .gap-track { position: relative; align-self: stretch; background: linear-gradient(var(--border), var(--border)) center / 100% 1px no-repeat; }
+    .gap-track::before { content: ""; position: absolute; inset: 0 auto 0 81.111%; border-left: 1px dashed var(--amber); }
+    .gap-track i { position: absolute; left: var(--x); top: 50%; transform: translate(-50%, -50%); width: 8px; height: 8px; border-radius: 50%; background: var(--subtle); }
+    .gap-leading { font-weight: 600; }
+    .gap-leading .gap-track i { width: 10px; height: 10px; background: var(--accent); }
+    .gap-reference { font-weight: 700; }
+    .gap-reference .gap-track i { border-radius: 2px; width: 10px; height: 10px; background: var(--amber); }
+    .gap-axis > span:nth-child(2) { display: flex; justify-content: space-between; color: var(--subtle); font-size: .72rem; }
   </style>
 </head>
 <body>
   <section class="hero">
     <div class="hero-inner">
       <div class="kicker">MedAgentBench Evaluation · December 2026</div>
-      <h1>How well do open-weight models perform on MedAgentBench?</h1>
+      <h1>How close are open-weight models to Gemini on MedAgentBench?</h1>
       <p class="lead">
-        Inkling 2 Small passed @@inkling_strict@@ of 300 hospital tasks. Gemini 4 Neon passed @@neon_strict@@. The estimated cost of the full test was $@@inkling_cost0@@ for Inkling and $@@neon_cost0@@ for Gemini. To see where the models differed, look at the tasks they missed.
+        I ran nine open-weight models and Gemini 4 Neon on the same 300 simulated hospital tasks. Under the official grader, Gemini passed @@neon_strict@@, Inkling 2 Small passed @@inkling_strict@@, and Kimi K3.1 Pro passed @@kimi_strict@@. Inkling’s run cost an estimated $@@inkling_cost0@@, compared with $@@neon_cost0@@ for Gemini.
       </p>
       <div class="meta-row">
         <span><strong>By Ravi Garg</strong></span>
@@ -705,7 +717,7 @@
   <main class="shell">
     <aside class="toc-desktop" aria-label="Table of contents">
       <div class="toc-title">Contents</div>
-      <a href="#takeaways">1. One task apart</a>
+      <a href="#takeaways">1. How close did they get?</a>
       <a href="#setup">2. How the Test Works</a>
       <a href="#tasks">3. The 10 Task Types</a>
       <a href="#results">4. Results</a>
@@ -726,7 +738,7 @@
       <details class="toc-mobile">
         <summary>Jump to a section</summary>
         <nav>
-          <a href="#takeaways">1. One task apart</a>
+          <a href="#takeaways">1. How close did they get?</a>
           <a href="#setup">2. How the Test Works</a>
           <a href="#tasks">3. The 10 Task Types</a>
           <a href="#results">4. Results</a>
@@ -738,13 +750,18 @@
         </nav>
       </details>
 
-      <h2 id="takeaways">1. One task apart</h2>
-      <p>Imagine asking an AI assistant to send an urgent orthopedic referral. It finds the patient, writes the note and submits the order. Does it matter whether the note arrives on its own or inside a list containing just that note?</p>
-      <p>On Stanford’s MedAgentBench, that distinction was enough to separate two of the strongest models. Inkling passed <strong>@@inkling_referrals@@ of 30 referrals</strong> under the official rules. Gemini passed <strong>@@neon_referrals@@</strong>. When I took each of Gemini’s remaining notes out of its list and left the text untouched, all @@neon_noteR4@@ passed too.</p>
-      <p>Across the full benchmark, the two models finished one task apart. Yet they got different verdicts on <strong>@@discordant_inkling@@ tasks</strong>. Inkling alone passed @@inkling_only@@ of those, and Gemini alone passed @@neon_only@@. Kimi K3.1 Pro came third with @@kimi_strict@@ passes.</p>
-      <div class="callout teal"><strong>How often did format matter?</strong>
-      <p>Across the eight open-weight models in the main comparison, the official grader accepted <strong>@@strict_pct@@</strong> of @@total@@ attempts. Allowing equivalent ways to express answers, order fields and timestamps brought that to <strong>@@pct@@</strong>. Answer formatting alone accounted for @@fmt_pct@@ of the official misses.</p>
-      <p>These two scores answer different questions. Can the model complete a task exactly as the software expects? And how often does the recorded answer satisfy the benchmark once we account for those differences in format?</p></div>
+      <h2 id="takeaways">1. How close did they get?</h2>
+      <p>The other open-weight runs passed between @@other_open_min@@ and @@other_open_max@@ tasks.</p>
+      <figure class="viz-card gap-chart">
+        <figcaption><p class="viz-title">Official passes out of 300</p>
+        <p class="viz-sub">The dashed line marks Gemini’s @@neon_strict@@ passes. The chart spans 130–220 passes.</p></figcaption>
+        <ul aria-label="Strict passes by run">
+          @@gap_rows@@
+        </ul>
+        <div class="gap-row gap-axis" aria-hidden="true"><span></span><span><span>130</span><span>160</span><span>190</span><span>220</span></span></div>
+      </figure>
+      <p>Inkling and Gemini got different verdicts on <strong>@@discordant_inkling@@ tasks</strong>. Inkling alone passed @@inkling_only@@ of those, and Gemini alone passed @@neon_only@@.</p>
+      <p>Gemini passed all @@neon_average_glucose@@ average-glucose tasks and Inkling passed @@inkling_average_glucose@@. On orthopedic referrals, Inkling passed @@inkling_referrals@@ and Gemini passed @@neon_referrals@@.</p>
 
       <h2 id="setup">2. How the Test Works</h2>
       <p>
@@ -926,6 +943,10 @@
         Software can reject an order even when a person can read it without difficulty. These two examples show the exact difference between the fields the models sent and the fields the grader expected.
       </p>
 
+      <div class="callout teal"><strong>How often did format matter?</strong>
+      <p>Across the eight open-weight models in the main comparison, the official grader accepted <strong>@@strict_pct@@</strong> of @@total@@ attempts. Allowing equivalent ways to express answers, order fields and timestamps brought that to <strong>@@pct@@</strong>. Answer formatting alone accounted for @@fmt_pct@@ of the official misses.</p>
+      <p>These two scores answer different questions. Can the model complete a task exactly as the software expects? And how often does the recorded answer satisfy the benchmark once we account for those differences in format?</p></div>
+
       <div class="diff-card">
         <div class="diff-top">
           <span class="diff-title">How should an order say “intravenous”?</span>
@@ -957,7 +978,7 @@ assert payload['dosageInstruction'][0]['route'].lower().strip() == 'oral'
         </div>
         <div class="diff-meta">Task 8 · Urgent orthopedic referral</div>
         <p class="diff-desc">
-        FHIR allows a list of notes. The task instructions show one note directly. Taking the note out of a one-item list preserves the text and changes the verdict on @@neon_noteR4@@ Gemini referrals and @@qwen_note@@ Qwen referral.
+        FHIR allows a list of notes. The task instructions show one note directly. I took each note out of its one-item list and left the text alone. On regrading, @@neon_noteR4@@ Gemini referrals and one Qwen referral passed.
         </p>
         <div class="diff-pair">
           <pre class="code-pane bad"><span class="pane-lbl">Official HL7 FHIR R4 List (Rejected by Grader)</span>"note": [
@@ -1065,7 +1086,7 @@ assert payload['dosageInstruction'][0]['route'].lower().strip() == 'oral'
         <li>Some tasks check only the order. A passing answer can still contain a contradiction in its explanation. See the <a href="https://github.com/ravigarg27/medagentbench_openweight_eval/blob/main/reports/medagentbench_adjusted_revalidation.md">scoring methods</a> and <a href="https://github.com/ravigarg27/medagentbench_openweight_eval/blob/main/reports/medagentbench_historical_revalidation.md">grader checks</a>.</li>
         </ul>
       </div>
-      <p>For an orthopedic referral, a change to how the software reads a note closed the entire gap between the top two models. For a missing lab result, the agent may need to search another page or ask a better question. That distinction is the most useful reason to look beyond the leaderboard. It tells us which part of the workflow to test next.</p>
+      <p>Accepting notes in one-item lists closed the orthopedic referral gap between Inkling and Gemini and changed the adjusted ranking. Under the official grader, Inkling and Kimi finished within three passes of Gemini across all 300 MedAgentBench tasks. The next question is whether the strongest open-weight models stay this close on longer EHR workflows and clinical reasoning tasks.</p>
     </article>
   </main>
 

@@ -5,6 +5,7 @@ import json
 import re
 import sys
 from decimal import Decimal
+from html import escape
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -226,9 +227,16 @@ def context(study):
     off, on = runs["gemmaOff"], runs["gemmaThink"]
     inkling, neon = runs["inkling"], runs["neon"]
     gap = sum(neon.strict) - sum(inkling.strict)
+    other_open_scores = [
+        m["strict"] for m in models if m["id"] not in ("neon", "inkling", "kimi")
+    ]
     values = dict(
         inkling_referrals=inkling.strict[7],
         neon_referrals=neon.strict[7],
+        inkling_average_glucose=inkling.strict[5],
+        neon_average_glucose=neon.strict[5],
+        other_open_min=min(other_open_scores),
+        other_open_max=max(other_open_scores),
         inkling_only=(study.discordant_inkling - gap) // 2,
         neon_only=(study.discordant_inkling + gap) // 2,
         inkling_lead=sum(inkling.strict) - sum(runs["qwen4"].strict),
@@ -271,8 +279,22 @@ def context(study):
         **study.model_dump(exclude={"models"}),
     )
     leaderboard, standings, scores, failures, families = [], [], [], [], []
+    gap_rows = []
+    short_names = {
+        "medgemma2": "MedGemma 2 (BF16)",
+        "gemmaThink": "Gemma 4 (thinking on)",
+        "gemmaOff": "Gemma 4 (thinking off)",
+    }
+    row_classes = {"neon": " gap-reference", "inkling": " gap-leading", "kimi": " gap-leading"}
     for m in sorted(models, key=lambda m: -m["strict"]):
         s, a = m["strict"], m["clin"]
+        key = m["id"]
+        label = escape(short_names.get(key, m["name"]))
+        gap_rows.append(
+            f'<li class="gap-row{row_classes.get(key, "")}"><span>{label}</span>'
+            f'<span class="gap-track" aria-hidden="true"><i style="--x:{(s - 130) / 90:.6%}">'
+            f'</i></span><strong>{s}</strong></li>'
+        )
         leaderboard.append(
             f"| {m['name']} | {s} ({s / 3:.1f}%) | {a} ({a / 3:.1f}%) | "
             f"\\${m['cost0']:.2f} | {m['lat']}s |"
@@ -300,6 +322,7 @@ def context(study):
         families.append(f"| {name} | " + " | ".join(f"{x} / {y}" for x, y in pairs) + " |")
     bf = runs["medgemma2"]
     values.update(
+        gap_rows="\n          ".join(gap_rows),
         leaderboard="\n".join(leaderboard),
         standings="\n".join(standings),
         scores="\n".join(scores),
