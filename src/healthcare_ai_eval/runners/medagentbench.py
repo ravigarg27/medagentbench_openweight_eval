@@ -16,13 +16,13 @@ import json
 import os
 import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Any
+
+import httpx
 
 from healthcare_ai_eval.llm_client import (
     AdaptiveRateLimiter,
@@ -85,8 +85,6 @@ def _get_fhir_http_client() -> Any:
             _FHIR_HTTP_CLIENT, "is_closed", False
         ):
             return _FHIR_HTTP_CLIENT
-        import httpx
-
         _FHIR_HTTP_CLIENT = httpx.Client(
             limits=httpx.Limits(max_connections=32, max_keepalive_connections=16),
         )
@@ -120,6 +118,26 @@ class FhirServerUnreachableError(ConnectionError):
     abort_run = True
 
 
+def allowed_fhir_url(url: str, base: str) -> bool:
+    """Only allow the configured origin and FHIR path, including paging queries."""
+    try:
+        target = urllib.parse.urlsplit(url)
+        server = urllib.parse.urlsplit(base)
+        return (
+            target.scheme in {"http", "https"}
+            and target.scheme == server.scheme
+            and target.netloc.lower() == server.netloc.lower()
+            and target.username is None
+            and target.path.startswith(server.path)
+            and not any(part in {".", ".."} for part in target.path.split("/"))
+            and "%" not in target.path
+            and "\\" not in url
+            and not any(ord(c) < 32 for c in url)
+        )
+    except ValueError:
+        return False
+
+
 def send_fhir_get_request(
     url: str,
     params: Mapping[str, Any] | None = None,
@@ -133,8 +151,6 @@ def send_fhir_get_request(
     so callers can distinguish a downed FHIR container from model-induced HTTP 4xx errors.
     """
     try:
-        import httpx
-
         client = _get_fhir_http_client()
         try:
             resp = client.get(url, params=params, headers=headers, timeout=timeout)
@@ -149,31 +165,8 @@ def send_fhir_get_request(
             "status_code": resp.status_code,
             "data": resp.json() if content_type == "application/json" else resp.text,
         }
-    except ImportError:
-        try:
-            full_url = url
-            if params:
-                sep = "&" if "?" in full_url else "?"
-                full_url = f"{full_url}{sep}{urllib.parse.urlencode(params)}"
-            req = urllib.request.Request(
-                full_url,
-                headers=dict(headers) if headers else {},
-                method="GET",
-            )
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                status = int(getattr(resp, "status", 200))
-                body = resp.read().decode("utf-8")
-                content_type = resp.headers.get("Content-Type", "")
-                return {
-                    "status_code": status,
-                    "data": json.loads(body) if content_type == "application/json" else body,
-                }
-        except urllib.error.HTTPError as exc:
-            return {"error": str(exc)}
-        except (urllib.error.URLError, ConnectionError) as exc:
-            return {"error": str(exc), "connection_error": True}
-        except Exception as exc:
-            return {"error": str(exc)}
+    except httpx.HTTPStatusError as exc:
+        return {"error": str(exc), "status_code": exc.response.status_code}
     except Exception as exc:
         return {"error": str(exc)}
 
@@ -201,8 +194,6 @@ async def async_send_fhir_get_request(
 ) -> FhirGetResult:
     """Async counterpart to `send_fhir_get_request` using a pooled `httpx.AsyncClient`."""
     try:
-        import httpx
-
         if client is not None:
             try:
                 resp = await client.get(
@@ -225,10 +216,8 @@ async def async_send_fhir_get_request(
             "status_code": resp.status_code,
             "data": resp.json() if content_type == "application/json" else resp.text,
         }
-    except ImportError:
-        return await asyncio.to_thread(
-            send_fhir_get_request, url, params, headers, timeout=timeout
-        )
+    except httpx.HTTPStatusError as exc:
+        return {"error": str(exc), "status_code": exc.response.status_code}
     except Exception as exc:
         return {"error": str(exc)}
 
@@ -443,10 +432,6 @@ class MedAgentBenchRunner(BaseBenchmarkRunner):
         self._compat_client.close()
 
     def _get_async_fhir_client(self) -> Any | None:
-        try:
-            import httpx
-        except ImportError:
-            return None
         loop = asyncio.get_running_loop()
         if (
             self._async_fhir_client is not None
@@ -505,6 +490,8 @@ class MedAgentBenchRunner(BaseBenchmarkRunner):
             raise ValueError("data_path must be set before calling load_tasks().")
         if self.func_path is None:
             raise ValueError("func_path must be set before calling load_tasks().")
+        self.dataset_digest = hashlib.sha256(self.data_path.read_bytes()).hexdigest()
+        self.prompt_template = MEDAGENTBENCH_PROMPT
         tasks = load_medagentbench_tasks(self.data_path, limit=limit, stratified=stratified)
         self._funcs = load_medagentbench_functions(self.func_path)
         self._funcs_json = json.dumps(self._funcs)
@@ -632,7 +619,14 @@ class MedAgentBenchRunner(BaseBenchmarkRunner):
             if cleaned.startswith("GET"):
                 url = cleaned[3:].strip() + "&_format=json"
                 t0 = time.perf_counter()
-                get_res = fhir_getter(url)
+                if allowed_fhir_url(url, self.fhir_api_base):
+                    get_res = fhir_getter(url)
+                else:
+                    get_res = {"error": "GET outside the configured FHIR base or malformed URL"}
+                if get_res.get("connection_error") or get_res.get("status_code", 0) >= 500:
+                    raise FhirServerUnreachableError(
+                        f"FHIR request failed during {task_id}: {get_res.get('error')}"
+                    )
                 tool_ms = (time.perf_counter() - t0) * 1000.0
                 if "data" in get_res:
                     payload_str = str(get_res["data"])
@@ -652,18 +646,6 @@ class MedAgentBenchRunner(BaseBenchmarkRunner):
                     )
                 else:
                     err_str = str(get_res.get("error", "Unknown GET error"))
-                    if get_res.get("connection_error") and not verify_fhir_server(
-                        self.fhir_api_base,
-                        fhir_get_fn=self.fhir_get_fn,
-                        timeout=min(self.fhir_timeout, 10.0),
-                    ):
-                        raise FhirServerUnreachableError(
-                            f"MedAgentBench HAPI FHIR server became unreachable mid-run "
-                            f"at {self.fhir_api_base} during {task_id}: {err_str}. "
-                            "Restart OrbStack/Docker (`docker compose -f "
-                            "infra/docker-compose.fhir.yml up -d medagentbench-fhir`) "
-                            "and re-run with --resume."
-                        )
                     tool_calls.append(
                         ToolCallRecord(
                             name="GET",
@@ -842,7 +824,14 @@ class MedAgentBenchRunner(BaseBenchmarkRunner):
             if cleaned.startswith("GET"):
                 url = cleaned[3:].strip() + "&_format=json"
                 t0 = time.perf_counter()
-                get_res = await _call_fhir_get(url)
+                if allowed_fhir_url(url, self.fhir_api_base):
+                    get_res = await _call_fhir_get(url)
+                else:
+                    get_res = {"error": "GET outside the configured FHIR base or malformed URL"}
+                if get_res.get("connection_error") or get_res.get("status_code", 0) >= 500:
+                    raise FhirServerUnreachableError(
+                        f"FHIR request failed during {task_id}: {get_res.get('error')}"
+                    )
                 tool_ms = (time.perf_counter() - t0) * 1000.0
                 if "data" in get_res:
                     payload_str = str(get_res["data"])
@@ -862,16 +851,6 @@ class MedAgentBenchRunner(BaseBenchmarkRunner):
                     )
                 else:
                     err_str = str(get_res.get("error", "Unknown GET error"))
-                    if get_res.get("connection_error"):
-                        meta_res = await _call_fhir_get(f"{self.fhir_api_base}metadata")
-                        if meta_res.get("status_code") != 200:
-                            raise FhirServerUnreachableError(
-                                f"MedAgentBench HAPI FHIR server became unreachable mid-run "
-                                f"at {self.fhir_api_base} during {task_id}: {err_str}. "
-                                "Restart OrbStack/Docker (`docker compose -f "
-                                "infra/docker-compose.fhir.yml up -d medagentbench-fhir`) "
-                                "and re-run with --resume."
-                            )
                     tool_calls.append(
                         ToolCallRecord(
                             name="GET",

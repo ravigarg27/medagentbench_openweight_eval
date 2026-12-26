@@ -183,10 +183,14 @@ def load_refsol_module(
         headers: Mapping[str, str] | None = None,
     ) -> dict[str, Any]:
         if fhir_get_fn is not None:
-            return fhir_get_fn(url)
-        if use_fhir_cache:
-            return _cached_fhir_get_request(url, params=params, headers=headers)
-        return send_fhir_get_request(url, params=params, headers=headers)
+            response = fhir_get_fn(url)
+        elif use_fhir_cache:
+            response = _cached_fhir_get_request(url, params=params, headers=headers)
+        else:
+            response = send_fhir_get_request(url, params=params, headers=headers)
+        if "data" not in response:
+            raise ConnectionError(f"Reference FHIR lookup failed: {response.get('error')}")
+        return response
 
     def _verify_fhir_server(fhir_api_base: str) -> bool:
         return verify_fhir_server(fhir_api_base, fhir_get_fn=fhir_get_fn)
@@ -304,6 +308,14 @@ class MedAgentBenchGrader(BaseGrader):
             "turn_count": len(trajectory.turns),
         }
 
+        if trajectory.error:
+            details["trajectory_error"] = trajectory.error
+            if not trajectory.error.startswith("EmptyLengthLimitError:"):
+                raise RuntimeError(
+                    f"Unresolved generation error for {trajectory.trace_id}: {trajectory.error}. "
+                    "Resume generation before grading."
+                )
+
         if task_output.result is None:
             return GradingResult(
                 run_id=trajectory.run_id,
@@ -331,8 +343,9 @@ class MedAgentBenchGrader(BaseGrader):
                 grader_func = getattr(refsol, task_type)
                 passed = grader_func(case_data, task_output, self.fhir_api_base) is True
         except Exception as exc:
-            details["eval_exception"] = f"{type(exc).__name__}: {exc}"
-            passed = False
+            raise RuntimeError(
+                f"Reference grading failed for {trajectory.trace_id}: {exc}"
+            ) from exc
 
         return GradingResult(
             run_id=trajectory.run_id,
@@ -369,6 +382,11 @@ def summarize_medagentbench_grades(
     results: Sequence[GradingResult],
 ) -> dict[str, Any]:
     """Compute overall pass@1, 95% Wilson CI, per-category breakdown, statuses, and cost."""
+    expected = {t.trace_id for t in trajectories}
+    if len(results) != len(expected) or {r.trace_id for r in results} != expected:
+        raise ValueError("Expected exactly one grade for each trajectory")
+    if any(r.details.get("eval_exception") for r in results):
+        raise ValueError("Resolve reference grading exceptions before reporting pass rates")
     n = len(results)
     outcomes = [r.passed for r in results]
     successes = sum(1 for ok in outcomes if ok)

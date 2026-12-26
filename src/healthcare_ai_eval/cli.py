@@ -10,6 +10,8 @@ from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 
+from filelock import Timeout as LockTimeout
+
 from healthcare_ai_eval.graders.healthbench import (
     DEFAULT_GOOGLE_HEALTHBENCH_JUDGE_MODEL,
     DEFAULT_HEALTHBENCH_DATASET,
@@ -53,7 +55,12 @@ from healthcare_ai_eval.runners.medagentbench import (
     normalize_fhir_api_base,
     verify_fhir_server,
 )
-from healthcare_ai_eval.schemas import load_grades_jsonl, load_jsonl
+from healthcare_ai_eval.schemas import (
+    checkpoint_lock,
+    load_grades_jsonl,
+    load_jsonl,
+    require_distinct_paths,
+)
 from healthcare_ai_eval.tracing import (
     LangfuseTraceSink,
     export_traces_html,
@@ -238,7 +245,7 @@ def _build_budget_guard(
     if cap is None:
         return None
     if model_cfg.get("provider") != "vercel_ai_gateway":
-        return None
+        raise ValueError("--vercel-window-cap requires a Vercel model")
     return VercelBudgetGuard(max_window_spend_usd=float(cap))
 
 
@@ -360,16 +367,17 @@ def _run_medagentbench(
     )
     task_ids = runner.load_tasks(limit=limit, stratified=stratified)
     try:
-        trajectories = runner.run_matrix(
-            run_id=run_id,
-            task_ids=task_ids,
-            model_id=args.model,
-            replicates=1,
-            zdr_verified=bool(model_cfg.get("zdr_verified", False)),
-            resume=resume,
-            workers=workers,
-            adaptive_rate_limit=adaptive_rl,
-        )
+        with checkpoint_lock(runner.checkpoint_path(run_id, args.model)):
+            trajectories = runner.run_matrix(
+                run_id=run_id,
+                task_ids=task_ids,
+                model_id=args.model,
+                replicates=1,
+                zdr_verified=bool(model_cfg.get("zdr_verified", False)),
+                resume=resume,
+                workers=workers,
+                adaptive_rate_limit=adaptive_rl,
+            )
     finally:
         runner.close()
         if trace_sink is not None:
@@ -461,16 +469,17 @@ def _run_healthbench(
     )
     task_ids = runner.load_tasks(limit=limit)
     try:
-        trajectories = runner.run_matrix(
-            run_id=run_id,
-            task_ids=task_ids,
-            model_id=args.model,
-            replicates=1,
-            zdr_verified=bool(model_cfg.get("zdr_verified", False)),
-            resume=resume,
-            workers=workers,
-            adaptive_rate_limit=adaptive_rl,
-        )
+        with checkpoint_lock(runner.checkpoint_path(run_id, args.model)):
+            trajectories = runner.run_matrix(
+                run_id=run_id,
+                task_ids=task_ids,
+                model_id=args.model,
+                replicates=1,
+                zdr_verified=bool(model_cfg.get("zdr_verified", False)),
+                resume=resume,
+                workers=workers,
+                adaptive_rate_limit=adaptive_rl,
+            )
     finally:
         runner.close()
         if trace_sink is not None:
@@ -680,6 +689,8 @@ def _grade_healthbench(args: argparse.Namespace, *, root: Path) -> int:
         else input_path.with_suffix(".grades.jsonl")
     )
     raw_trajectories = load_jsonl(input_path)
+    if not raw_trajectories:
+        raise ValueError("Cannot grade an empty checkpoint")
     wrong_bench = [
         t.benchmark
         for t in raw_trajectories
@@ -730,6 +741,16 @@ def _grade_healthbench(args: argparse.Namespace, *, root: Path) -> int:
         else batch_jsonl_path.with_suffix(".manifest.json")
     )
 
+    batch_output_path = args.batch_output.resolve() if args.batch_output else None
+    download_path = batch_output_path or input_path.with_suffix(".batch_output.jsonl")
+    require_distinct_paths(
+        input_path, dataset_path, output_path, batch_jsonl_path, manifest_path, download_path,
+        batch_jsonl_path.with_suffix(".batch_job.json"), download_path.with_suffix(".errors.jsonl"),
+    )
+    if (args.batch_prepare or args.batch_submit) and (
+        manifest_path != batch_jsonl_path.with_suffix(".manifest.json")
+    ):
+        raise ValueError("Batch preparation writes the manifest next to the batch input")
     # 1. Batch prepare / submit (OpenAI or Google Gemini Batch API — 50% off)
     if args.batch_prepare or args.batch_submit:
         if judge_backend not in ("openai", "google"):
@@ -772,14 +793,13 @@ def _grade_healthbench(args: argparse.Namespace, *, root: Path) -> int:
             "Collect when ready with:\n"
             f"  hc-eval grade --benchmark healthbench_professional "
             f"--input {input_path} --judge-backend {judge_backend} "
-            f"--judge-model {judge_model} --batch-id {info['batch_id']}"
+            f"--judge-model {judge_model} --judge-reasoning-effort {args.judge_reasoning_effort} "
+            f"--batch-input {batch_jsonl_path} --batch-id {info['batch_id']}"
         )
         return 0
 
     # 2. Batch collect (by batch_id) or parse local batch_output
-    batch_output_path = args.batch_output.resolve() if args.batch_output else None
     if args.batch_id:
-        download_path = batch_output_path or input_path.with_suffix(".batch_output.jsonl")
         if judge_backend == "google" or args.batch_id.startswith("batches/"):
             info = collect_google_batch(args.batch_id, download_path)
         else:
@@ -789,6 +809,11 @@ def _grade_healthbench(args: argparse.Namespace, *, root: Path) -> int:
             f"completed={info['completed']}/{info['total']} failed={info['failed']}"
         )
         if not info["downloaded"]:
+            state = str(info["status"]).lower()
+            terminal = ("failed", "expired", "cancelled", "canceled", "completed", "succeeded")
+            if state.endswith(terminal):
+                print(f"Batch ended without usable output ({state})", file=sys.stderr)
+                return 1
             print("Batch is not completed yet; re-run the same command later.")
             return 0
         batch_output_path = download_path
@@ -802,10 +827,11 @@ def _grade_healthbench(args: argparse.Namespace, *, root: Path) -> int:
         )
         if parse_errors:
             print(
-                f"Warning: {len(parse_errors)} batch item(s) had errors/missing verdicts "
+                f"Error: {len(parse_errors)} batch item(s) had errors/missing verdicts "
                 f"(first 5: {parse_errors[:5]})",
                 file=sys.stderr,
             )
+            return 1
     else:
         # 3. Direct / synchronous judging
         results = grader.grade_many(
@@ -859,7 +885,10 @@ def _cmd_grade(args: argparse.Namespace) -> int:
         else input_path.with_suffix(".grades.jsonl")
     )
 
+    require_distinct_paths(input_path, data_path, refsol_path, output_path)
     raw_trajectories = load_jsonl(input_path)
+    if not raw_trajectories:
+        raise ValueError("Cannot grade an empty checkpoint")
     wrong_bench = [t.benchmark for t in raw_trajectories if t.benchmark != "medagentbench"]
     if wrong_bench:
         print(
@@ -1326,18 +1355,28 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "status":
         return _cmd_status(args.root.resolve())
-    if args.command == "smoke-test":
-        return _cmd_smoke_test(args)
+    if args.command in {"smoke-test", "run"}:
+        try:
+            return _cmd_smoke_test(args) if args.command == "smoke-test" else _cmd_run(args)
+        except (LockTimeout, ValueError, RuntimeError, ConnectionError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
     if args.command == "convert-healthbench":
         count = convert_healthbench_professional_file(
             args.input.resolve(), args.output.resolve()
         )
         print(f"Converted {count} row(s) -> {args.output.resolve()}")
         return 0
-    if args.command == "run":
-        return _cmd_run(args)
     if args.command == "grade":
-        return _cmd_grade(args)
+        try:
+            source = args.input.resolve()
+            output = args.output or source.with_suffix(".grades.jsonl")
+            require_distinct_paths(source, output)
+            with checkpoint_lock(source), checkpoint_lock(output):
+                return _cmd_grade(args)
+        except (LockTimeout, ValueError, RuntimeError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
     if args.command == "audit":
         return _cmd_stub(
             "Phase 4",
@@ -1363,6 +1402,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return 1
             grades = load_grades_jsonl(grades_path)
         trajectories = load_jsonl(input_path, deduplicate=True)
+        require_distinct_paths(input_path, args.output, *([args.grades] if args.grades else []))
         out_path = export_traces_html(trajectories, args.output.resolve(), grades=grades)
         print(f"Exported {len(trajectories)} trace(s) to {out_path}")
         return 0

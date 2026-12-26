@@ -153,6 +153,8 @@ class HealthBenchRunner(BaseBenchmarkRunner):
         """Load dataset tasks into memory and return ordered task IDs."""
         if self.dataset_path is None:
             raise ValueError("dataset_path must be set before calling load_tasks().")
+        self.dataset_digest = hashlib.sha256(self.dataset_path.read_bytes()).hexdigest()
+        self.prompt_template = OPENAI_SYSTEM_MESSAGE_API
         rows = load_healthbench_professional(self.dataset_path, limit=limit)
         self._tasks = {row["prompt_id"]: row for row in rows}
         return [row["prompt_id"] for row in rows]

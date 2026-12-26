@@ -896,6 +896,7 @@ name = "healthcare-ai-eval"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "filelock" },
     { name = "httpx" },
     { name = "litellm" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
@@ -930,6 +931,7 @@ observability = [
 [package.metadata]
 requires-dist = [
     { name = "datasets", marker = "extra == 'benchmarks'", specifier = ">=2.20" },
+    { name = "filelock", specifier = ">=3.12" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "huggingface-hub", marker = "extra == 'benchmarks'", specifier = ">=0.24" },
     { name = "inspect-ai", marker = "extra == 'observability'", specifier = ">=0.3" },

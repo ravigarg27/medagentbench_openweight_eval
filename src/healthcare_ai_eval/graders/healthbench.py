@@ -39,6 +39,8 @@ from typing import Any
 
 from healthcare_ai_eval.graders.base import BaseGrader
 from healthcare_ai_eval.healthbench_adapter import (
+    GRADER_TEMPLATE,
+    OPENAI_SYSTEM_MESSAGE_API,
     build_rubric_grader_prompt,
     load_healthbench_professional,
     make_batch_custom_id,
@@ -59,7 +61,10 @@ from healthcare_ai_eval.schemas import (
     TrajectoryRecord,
     append_jsonl,
     deduplicate_trajectories,
+    fingerprint,
     load_grades_jsonl,
+    recover_checkpoint_tail,
+    require_distinct_paths,
     write_jsonl,
 )
 
@@ -347,6 +352,18 @@ def _tags_to_dict(example_tags: Sequence[str]) -> dict[str, str]:
     return out
 
 
+def _checkpoint_grade(
+    path: Path | None, grades: dict[str, GradingResult], result: GradingResult, *, resume: bool
+) -> None:
+    # Keep the old file until the first replacement grade is ready.
+    if path is not None:
+        if not resume and not grades:
+            write_jsonl(path, [result])
+        else:
+            append_jsonl(path, result)
+    grades[result.trace_id] = result
+
+
 class HealthBenchGrader(BaseGrader):
     """Decoupled rubric grader for saved `HealthBench Professional` JSONL trajectories."""
 
@@ -573,6 +590,13 @@ class HealthBenchGrader(BaseGrader):
             f"{last_err}"
         )
 
+    def _grade_fingerprint(self, trajectory: TrajectoryRecord) -> str:
+        return fingerprint(
+            trajectory.final_output, trajectory.error, self.dataset_by_id.get(trajectory.task_id),
+            GRADER_TEMPLATE, OPENAI_SYSTEM_MESSAGE_API, self.judge_backend, self.judge_model,
+            self.reasoning_effort, self.length_center, self.length_penalty_per_500_chars,
+        )
+
     def _build_grading_result(
         self,
         trajectory: TrajectoryRecord,
@@ -602,6 +626,7 @@ class HealthBenchGrader(BaseGrader):
             for idx, (r, v) in enumerate(zip(rubrics, verdicts, strict=True))
         ]
         details: dict[str, Any] = {
+            "grade_fingerprint": self._grade_fingerprint(trajectory),
             "response_chars": len(trajectory.final_output),
             "refusal_detected": detect_refusal(trajectory.final_output),
             "length_center": self.length_center,
@@ -644,7 +669,11 @@ class HealthBenchGrader(BaseGrader):
             length_adjusted_score=0.0,
             grader_type=grader_type,
             judge_model=self.judge_model,
-            details={"trajectory_error": trajectory.error, "refusal_detected": False},
+            details={
+                "trajectory_error": trajectory.error,
+                "refusal_detected": False,
+                "grade_fingerprint": self._grade_fingerprint(trajectory),
+            },
             trace_id=trajectory.trace_id,
         )
 
@@ -834,11 +863,17 @@ class HealthBenchGrader(BaseGrader):
     def _load_validated_existing_grades(
         self,
         output_path: Path | None,
+        trajectories: Sequence[TrajectoryRecord],
         *,
         resume: bool,
     ) -> dict[str, GradingResult]:
-        if not (resume and output_path is not None and output_path.is_file()):
+        if output_path is not None:
+            require_distinct_paths(self.dataset_path, output_path)
+        if output_path is None or not output_path.is_file():
             return {}
+        if not resume:
+            return {}
+        recover_checkpoint_tail(output_path)
         existing = load_grades_jsonl(output_path)
         for cached in existing.values():
             if cached.judge_model and cached.judge_model != self.judge_model:
@@ -856,7 +891,20 @@ class HealthBenchGrader(BaseGrader):
                     f"{cached_center}, not {self.length_center}. "
                     "Pass a distinct --output path or --no-resume."
                 )
-        return existing
+        if existing.keys() - {t.trace_id for t in trajectories}:
+            raise ValueError("Grade file contains other trajectories. Use a distinct output.")
+        valid = {}
+        for traj in trajectories:
+            grade = existing.get(traj.trace_id)
+            if grade and "grade_fingerprint" not in grade.details and not grade.details.get(
+                "trajectory_error"
+            ):
+                raise ValueError(
+                    "Legacy grades lack response fingerprints. Use a new output or --no-resume."
+                )
+            if grade and grade.details.get("grade_fingerprint") == self._grade_fingerprint(traj):
+                valid[traj.trace_id] = grade
+        return valid
 
     async def grade_many_async(
         self,
@@ -871,7 +919,7 @@ class HealthBenchGrader(BaseGrader):
         if workers < 1:
             raise ValueError(f"workers must be >= 1, got {workers}")
         unique_trajs = deduplicate_trajectories(trajectories)
-        existing = self._load_validated_existing_grades(output_path, resume=resume)
+        existing = self._load_validated_existing_grades(output_path, unique_trajs, resume=resume)
         pending = [t for t in unique_trajs if t.trace_id not in existing]
         results_by_id: dict[str, GradingResult] = dict(existing)
 
@@ -896,9 +944,7 @@ class HealthBenchGrader(BaseGrader):
                         return
                     try:
                         res = await self.grade_async(traj, rate_limiter=rate_limiter)
-                        results_by_id[res.trace_id] = res
-                        if output_path is not None:
-                            append_jsonl(output_path, res)
+                        _checkpoint_grade(output_path, results_by_id, res, resume=resume)
                     except asyncio.CancelledError:
                         raise
                     except Exception as exc:
@@ -977,7 +1023,7 @@ class HealthBenchGrader(BaseGrader):
                 )
 
         unique_trajs = deduplicate_trajectories(trajectories)
-        existing = self._load_validated_existing_grades(output_path, resume=resume)
+        existing = self._load_validated_existing_grades(output_path, unique_trajs, resume=resume)
 
         pending = [t for t in unique_trajs if t.trace_id not in existing]
         results_by_id: dict[str, GradingResult] = dict(existing)
@@ -985,9 +1031,7 @@ class HealthBenchGrader(BaseGrader):
         if workers == 1 or len(pending) <= 1:
             for traj in pending:
                 res = self.grade(traj)
-                results_by_id[res.trace_id] = res
-                if output_path is not None:
-                    append_jsonl(output_path, res)
+                _checkpoint_grade(output_path, results_by_id, res, resume=resume)
         else:
             lock = threading.Lock()
             pool = ThreadPoolExecutor(max_workers=workers)
@@ -997,9 +1041,7 @@ class HealthBenchGrader(BaseGrader):
                 for fut in as_completed(fut_map):
                     res = fut.result()
                     with lock:
-                        results_by_id[res.trace_id] = res
-                        if output_path is not None:
-                            append_jsonl(output_path, res)
+                        _checkpoint_grade(output_path, results_by_id, res, resume=resume)
             except Exception as exc:
                 failed_exc = exc
                 for pending_fut in fut_map:
@@ -1019,11 +1061,15 @@ class HealthBenchGrader(BaseGrader):
         batch_jsonl_path: Path,
     ) -> tuple[int, Path]:
         """Export OpenAI or Google Gemini Batch API JSONL + sidecar `.manifest.json`."""
+        require_distinct_paths(
+            self.dataset_path, batch_jsonl_path, batch_jsonl_path.with_suffix(".manifest.json")
+        )
         if self.judge_backend == "google":
             count = prepare_google_batch_grading_jsonl(
                 trajectories,
                 self.dataset_by_id,
                 batch_jsonl_path,
+                judge_model=self.judge_model,
                 reasoning_effort=self.reasoning_effort,
             )
             return count, batch_jsonl_path.with_suffix(".manifest.json")
@@ -1053,12 +1099,15 @@ class HealthBenchGrader(BaseGrader):
         if not manifest_path.is_file():
             raise FileNotFoundError(f"Batch manifest file not found: {manifest_path}")
 
+        if output_path:
+            require_distinct_paths(output_path, batch_output_path, manifest_path, self.dataset_path)
         manifest: dict[str, dict[str, Any]] = json.loads(
             manifest_path.read_text(encoding="utf-8")
         )
         verdicts_by_custom_id: dict[str, dict[str, Any]] = {}
         usage_by_custom_id: dict[str, dict[str, int]] = {}
         parse_errors: list[str] = []
+        seen: set[str] = set()
         detected_google = self.judge_backend == "google"
 
         with batch_output_path.open("r", encoding="utf-8") as handle:
@@ -1068,12 +1117,17 @@ class HealthBenchGrader(BaseGrader):
                     continue
                 item = json.loads(stripped)
                 is_google_item = "key" in item and "custom_id" not in item
-                if is_google_item:
-                    detected_google = True
+                if is_google_item != detected_google:
+                    parse_errors.append(f"line {line_no}: incorrect batch backend")
+                    continue
                 custom_id = item.get("key") if is_google_item else item.get("custom_id")
                 if not custom_id:
                     parse_errors.append(f"line {line_no}: missing custom_id/key")
                     continue
+                if custom_id in seen or custom_id not in manifest:
+                    parse_errors.append(f"{custom_id}: duplicate or unexpected batch result")
+                    continue
+                seen.add(custom_id)
                 if item.get("error") or item.get("status"):
                     err_obj = item.get("error") or item.get("status")
                     parse_errors.append(f"{custom_id}: API error {err_obj}")
@@ -1119,6 +1173,7 @@ class HealthBenchGrader(BaseGrader):
         )
         unique_trajs = deduplicate_trajectories(trajectories)
         results: list[GradingResult] = []
+        expected_ids: set[str] = set()
         for traj in unique_trajs:
             if traj.error is not None:
                 results.append(
@@ -1134,8 +1189,13 @@ class HealthBenchGrader(BaseGrader):
             acc_usage = {"input_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0}
             missing_for_traj = False
             for idx in range(len(row["rubrics"])):
-                cid = make_batch_custom_id(traj.trace_id, idx)
-                if cid not in manifest:
+                prompt = build_rubric_grader_prompt(row, traj.final_output, row["rubrics"][idx])
+                request_hash = fingerprint(
+                    self.judge_backend, self.judge_model, self.reasoning_effort, prompt
+                )
+                cid = make_batch_custom_id(traj.trace_id + request_hash, idx)
+                expected_ids.add(cid)
+                if manifest.get(cid, {}).get("request_hash") != request_hash:
                     parse_errors.append(f"{traj.trace_id} rubric[{idx}]: not in manifest ({cid})")
                     missing_for_traj = True
                     continue
@@ -1162,6 +1222,10 @@ class HealthBenchGrader(BaseGrader):
                 )
             )
 
+        if expected_ids != set(manifest):
+            parse_errors.append("Batch manifest is stale, incomplete or lacks request fingerprints")
+        if parse_errors:
+            return [], parse_errors
         if output_path is not None and results:
             write_jsonl(output_path, results)
         return results, parse_errors
@@ -1471,6 +1535,8 @@ def summarize_healthbench_grades(
     unique_trajs = deduplicate_trajectories(trajectories)
     traj_by_id = {t.trace_id: t for t in unique_trajs}
 
+    if len(results) != len(traj_by_id) or {r.trace_id for r in results} != set(traj_by_id):
+        raise ValueError("Expected exactly one grade for each trajectory")
     raw_scores: list[float] = []
     len_adj_scores: list[float] = []
     resp_chars: list[int] = []

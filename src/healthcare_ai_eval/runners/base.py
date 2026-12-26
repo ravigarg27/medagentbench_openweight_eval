@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 import threading
 from abc import ABC, abstractmethod
@@ -12,7 +13,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from healthcare_ai_eval.llm_client import AdaptiveRateLimiter
-from healthcare_ai_eval.schemas import TrajectoryRecord, append_jsonl, load_jsonl, write_jsonl
+from healthcare_ai_eval.schemas import (
+    TrajectoryRecord,
+    append_jsonl,
+    fingerprint,
+    load_jsonl,
+    recover_checkpoint_tail,
+    write_jsonl,
+)
 
 if TYPE_CHECKING:
     from healthcare_ai_eval.tracing import TraceSink
@@ -135,6 +143,16 @@ class BaseBenchmarkRunner(ABC):
                 file=sys.stderr,
             )
 
+    def experiment_fingerprint(self) -> str:
+        config = getattr(self, "model_config", {})
+        endpoint = os.environ.get(config.get("base_url_env") or "")
+        return fingerprint(
+            self.benchmark_name, config, endpoint, getattr(self, "stream", False),
+            getattr(self, "dataset_digest", None), getattr(self, "prompt_template", None),
+            getattr(self, "_funcs", None), getattr(self, "fhir_api_base", None),
+            getattr(self, "max_rounds", None),
+        )
+
     def _prepare_matrix_state(
         self,
         *,
@@ -152,7 +170,10 @@ class BaseBenchmarkRunner(ABC):
         set[tuple[str, int]],
         list[tuple[str, int]],
         bool,
+        str,
     ]:
+        if len(set(task_ids)) != len(task_ids):
+            raise ValueError("Duplicate task IDs in the experiment")
         if replicates < 1:
             raise ValueError(f"replicates must be >= 1, got {replicates}")
         if workers < 1:
@@ -174,9 +195,22 @@ class BaseBenchmarkRunner(ABC):
         latest_by_key: dict[tuple[str, int], TrajectoryRecord] = {}
         needs_compaction = False
 
+        experiment_id = self.experiment_fingerprint()
         if resume:
+            recover_checkpoint_tail(path)
             existing = load_jsonl(path)
             for rec in existing:
+                if (rec.run_id, rec.benchmark, rec.model_id) != (
+                    run_id, self.benchmark_name, model_id
+                ):
+                    raise ValueError(f"Wrong experiment in {path}")
+                if rec.experiment_fingerprint != experiment_id and (
+                    rec.experiment_fingerprint or rec.error is None
+                ):
+                    raise ValueError(
+                        f"Changed or unverifiable experiment settings in {path}. "
+                        "Use a new run ID or explicitly restart with --no-resume."
+                    )
                 key = (rec.task_id, rec.replicate)
                 if key in latest_by_key:
                     needs_compaction = True
@@ -199,7 +233,7 @@ class BaseBenchmarkRunner(ABC):
             if key in latest_by_key:
                 needs_compaction = True
 
-        return path, latest_by_key, completed_keys, pending_pairs, needs_compaction
+        return path, latest_by_key, completed_keys, pending_pairs, needs_compaction, experiment_id
 
     async def run_matrix_async(
         self,
@@ -216,7 +250,7 @@ class BaseBenchmarkRunner(ABC):
         adaptive_rate_limit: bool = True,
     ) -> list[TrajectoryRecord]:
         """Native `asyncio` matrix runner with AIMD adaptive rate limiting & instant cancel."""
-        path, latest_by_key, completed_keys, pending_pairs, needs_compaction = (
+        path, latest_by_key, completed_keys, pending_pairs, needs_compaction, experiment_id = (
             self._prepare_matrix_state(
                 run_id=run_id,
                 task_ids=task_ids,
@@ -243,12 +277,15 @@ class BaseBenchmarkRunner(ABC):
 
         def _checkpoint_record(key: tuple[str, int], record: TrajectoryRecord) -> None:
             nonlocal consecutive_fatal_errors
+            record.experiment_fingerprint = experiment_id
             append_jsonl(path, record)
             latest_by_key[key] = record
             if record.error is None:
                 completed_keys.add(key)
                 consecutive_fatal_errors = 0
-            elif _is_fatal_client_error(record.error):
+            elif not _is_fatal_client_error(record.error):
+                consecutive_fatal_errors = 0
+            else:
                 consecutive_fatal_errors += 1
                 if (
                     max_consecutive_fatal_errors > 0
@@ -409,7 +446,7 @@ class BaseBenchmarkRunner(ABC):
                 )
             )
 
-        path, latest_by_key, completed_keys, pending_pairs, needs_compaction = (
+        path, latest_by_key, completed_keys, pending_pairs, needs_compaction, experiment_id = (
             self._prepare_matrix_state(
                 run_id=run_id,
                 task_ids=task_ids,
@@ -454,12 +491,15 @@ class BaseBenchmarkRunner(ABC):
 
         def _checkpoint_record(key: tuple[str, int], record: TrajectoryRecord) -> None:
             nonlocal consecutive_fatal_errors
+            record.experiment_fingerprint = experiment_id
             append_jsonl(path, record)
             latest_by_key[key] = record
             if record.error is None:
                 completed_keys.add(key)
                 consecutive_fatal_errors = 0
-            elif _is_fatal_client_error(record.error):
+            elif not _is_fatal_client_error(record.error):
+                consecutive_fatal_errors = 0
+            else:
                 consecutive_fatal_errors += 1
                 if (
                     max_consecutive_fatal_errors > 0
@@ -541,6 +581,7 @@ class BaseBenchmarkRunner(ABC):
                             continue
                         if rec is not None:
                             with lock:
+                                rec.experiment_fingerprint = experiment_id
                                 append_jsonl(path, rec)
                                 latest_by_key[key] = rec
             finally:

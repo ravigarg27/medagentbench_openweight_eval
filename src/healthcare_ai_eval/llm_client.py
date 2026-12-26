@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import email.utils
+import math
 import os
 import random
 import threading
@@ -343,18 +344,31 @@ class VercelBudgetGuard:
         check_every_tasks: int = 5,
         credits_fn: Callable[[], Mapping[str, Any]] | None = None,
     ) -> None:
-        if max_window_spend_usd is not None and max_window_spend_usd <= 0:
+        if max_window_spend_usd is not None and (
+            not math.isfinite(max_window_spend_usd) or max_window_spend_usd <= 0
+        ):
             raise ValueError(
                 f"max_window_spend_usd must be > 0, got {max_window_spend_usd}"
             )
         if check_every_tasks < 1:
             raise ValueError(f"check_every_tasks must be >= 1, got {check_every_tasks}")
+        if min_payg_balance_usd is not None and not math.isfinite(min_payg_balance_usd):
+            raise ValueError("Balance floor must be finite")
         self.max_window_spend_usd = max_window_spend_usd
         self.min_payg_balance_usd = min_payg_balance_usd
         self.check_every_tasks = check_every_tasks
         self._credits_fn = credits_fn or fetch_vercel_credits
         self._completed_since_check = 0
         self._lock = threading.Lock()
+
+    @staticmethod
+    def _amount(value: Any, label: str) -> float:
+        try:
+            if isinstance(value, bool) or not math.isfinite(float(value)):
+                raise ValueError
+            return float(value)
+        except (TypeError, ValueError) as exc:
+            raise BudgetLimitExceededError(f"Unavailable Vercel {label}.") from exc
 
     def check(self, *, force: bool = False) -> None:
         """Check current Vercel Token Pass window / balance; raise BudgetLimitExceededError."""
@@ -370,17 +384,14 @@ class VercelBudgetGuard:
             token_pass = data.get("token_pass") or {}
             window = token_pass.get("window") or {}
             raw_used = window.get("used")
-            if raw_used is not None:
-                used = float(raw_used)
-                resets_at = window.get("resets_at") or "unknown"
-                if used >= self.max_window_spend_usd:
-                    raise BudgetLimitExceededError(
-                        f"Paused proactively: Vercel Token Pass 5h window reached "
-                        f"${used:.4f} (guard cap ${self.max_window_spend_usd:.2f}, "
-                        f"resets_at={resets_at}). Re-run with --resume after reset."
-                    )
-        if self.min_payg_balance_usd is not None and data.get("balance") is not None:
-            balance = float(data["balance"])
+            used = self._amount(raw_used, "window spend")
+            if used < 0 or used >= self.max_window_spend_usd:
+                raise BudgetLimitExceededError(
+                    f"Vercel window spend ${used:.4f} outside configured "
+                    f"limit ${self.max_window_spend_usd:.2f}."
+                )
+        if self.min_payg_balance_usd is not None:
+            balance = self._amount(data.get("balance"), "balance")
             if balance <= self.min_payg_balance_usd:
                 raise BudgetLimitExceededError(
                     f"Paused proactively: Vercel PAYG balance is ${balance:.4f} "
@@ -860,12 +871,14 @@ class AsyncOpenAICompatChatClient:
                     pass
 
         latency_ms = (time.perf_counter() - start) * 1000.0
+        if not finish_reason:
+            raise ValueError("Stream ended without a finish reason")
+        if finish_reason == "length":
+            raise EmptyLengthLimitError("Stream truncated (finish_reason='length').")
+        if finish_reason != "stop":
+            raise ValueError(f"Incomplete stream (finish_reason={finish_reason!r})")
         content = "".join(content_parts)
         if not content.strip():
-            if finish_reason == "length":
-                raise EmptyLengthLimitError(
-                    "API returned empty content (finish_reason='length')."
-                )
             raise ValueError(
                 f"API returned empty content (finish_reason={finish_reason!r})."
             )

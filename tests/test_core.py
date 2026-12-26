@@ -1283,8 +1283,13 @@ class TestMedAgentBenchRunnerAndGrader(unittest.TestCase):
                 task_ids=["task1_1", "task3_1", "task2_1"],
                 model_id="gemma-4-26b-a4b",
             )
-            # Run task4_1 with max_rounds=2 to exercise TASK_LIMIT_REACHED
             runner.max_rounds = 2
+            with self.assertRaisesRegex(ValueError, "experiment settings"):
+                runner.run_matrix(
+                    run_id="unit-mab", task_ids=["task4_1"], model_id="gemma-4-26b-a4b"
+                )
+            runner.max_rounds = 3
+            scripts["task4_1"].append(scripts["task4_1"][-1])
             traj4 = runner.run_matrix(
                 run_id="unit-mab",
                 task_ids=["task1_1", "task3_1", "task2_1", "task4_1"],
@@ -1360,8 +1365,11 @@ class TestMedAgentBenchRunnerAndGrader(unittest.TestCase):
 
             # CLI `hc-eval grade --benchmark medagentbench` end-to-end (--no-verify-fhir offline)
             cli_grades = tmp / "cli.grades.jsonl"
-            rc = cli_main(
-                [
+            with mock.patch(
+                "healthcare_ai_eval.graders.medagentbench.send_fhir_get_request",
+                return_value={"data": "{}"},
+            ):
+                rc = cli_main([
                     "grade",
                     "--benchmark",
                     "medagentbench",
@@ -1374,8 +1382,7 @@ class TestMedAgentBenchRunnerAndGrader(unittest.TestCase):
                     "--dataset",
                     str(data_path),
                     "--no-verify-fhir",
-                ]
-            )
+                ])
             self.assertEqual(rc, 0)
             self.assertTrue(cli_grades.is_file())
 

@@ -1,15 +1,19 @@
-"""Structured records and JSONL checkpoint helpers (stdlib-only)."""
+"""Structured records and JSONL checkpoint helpers."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import tempfile
+import warnings
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
+
+from filelock import FileLock
 
 
 class _JsonlSerializable(Protocol):
@@ -23,6 +27,55 @@ def dumps_jsonl(obj: Any) -> str:
         .replace("\u2028", "\\u2028")
         .replace("\u2029", "\\u2029")
     )
+
+
+def fingerprint(*values: Any) -> str:
+    canonical = json.dumps(values, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def require_distinct_paths(*paths: Path) -> None:
+    seen: list[Path] = []
+    for path in paths:
+        resolved = path.resolve()
+        if resolved in seen or any(
+            resolved.exists() and other.exists() and resolved.samefile(other) for other in seen
+        ):
+            raise ValueError(f"Input and output paths overlap: {path}")
+        seen.append(resolved)
+
+
+def checkpoint_lock(path: Path) -> FileLock:
+    """Lock a stable sibling because atomic replacement changes the checkpoint inode."""
+    path = path.resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return FileLock(path.with_name(f".{path.name}.lock"), timeout=0)
+
+
+def recover_checkpoint_tail(path: Path) -> None:
+    """Repair only an interrupted final append. Preserve corrupt bytes for inspection."""
+    if not path.is_file() or not path.stat().st_size:
+        return
+    with path.open("rb") as stream:
+        stream.seek(-1, os.SEEK_END)
+        if stream.read(1) == b"\n":
+            return
+        stream.seek(0)
+        for raw in stream:
+            line = raw
+    try:
+        json.loads(line)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        with tempfile.NamedTemporaryFile(
+            dir=path.parent, prefix=path.name + ".partial-", delete=False
+        ) as backup:
+            backup.write(line)
+        warnings.warn(f"Recovered interrupted checkpoint tail into {backup.name}", stacklevel=2)
+        with path.open("r+b") as stream:
+            stream.truncate(path.stat().st_size - len(line))
+    else:
+        with path.open("ab") as stream:
+            stream.write(b"\n")
 
 
 def utc_now_iso() -> str:
@@ -94,6 +147,7 @@ class TrajectoryRecord:
     dua_restricted: bool = False
     trace_id: str = ""
     created_at: str = field(default_factory=utc_now_iso)
+    experiment_fingerprint: str | None = None
 
     def __post_init__(self) -> None:
         if not self.trace_id:

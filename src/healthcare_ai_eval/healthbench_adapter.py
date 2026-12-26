@@ -17,6 +17,8 @@ from healthcare_ai_eval.schemas import (
     TrajectoryRecord,
     deduplicate_trajectories,
     dumps_jsonl,
+    fingerprint,
+    require_distinct_paths,
 )
 
 OPENAI_SYSTEM_MESSAGE_API = "You are a helpful assistant."
@@ -122,6 +124,7 @@ def convert_healthbench_professional_file(input_path: Path, output_path: Path) -
     if not input_path.is_file():
         raise FileNotFoundError(f"Input dataset not found: {input_path}")
 
+    require_distinct_paths(input_path, output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     count = 0
     with (
@@ -217,6 +220,9 @@ def _write_batch_grading_jsonl(
     output_path: Path,
     *,
     build_item: Any,
+    judge_model: str,
+    reasoning_effort: str | None,
+    backend: str,
     skip_errored: bool = True,
     include_system_message: bool = True,
 ) -> int:
@@ -250,10 +256,14 @@ def _write_batch_grading_jsonl(
                     "<<conversation>>", convo_str
                 ).replace("<<rubric_item>>", rubric_str)
 
-                custom_id = make_batch_custom_id(traj.trace_id, idx)
+                request_hash = fingerprint(
+                    backend, judge_model, reasoning_effort, grader_prompt
+                )
+                custom_id = make_batch_custom_id(traj.trace_id + request_hash, idx)
                 if custom_id in manifest:
                     raise ValueError(f"Duplicate Batch custom_id generated: {custom_id!r}")
                 manifest[custom_id] = {
+                    "request_hash": request_hash,
                     "trace_id": traj.trace_id,
                     "task_id": traj.task_id,
                     "model_id": traj.model_id,
@@ -299,6 +309,9 @@ def prepare_openai_batch_grading_jsonl(
         dataset_by_id,
         output_path,
         build_item=_build_openai_item,
+        backend="openai",
+        judge_model=judge_model,
+        reasoning_effort=reasoning_effort,
         skip_errored=skip_errored,
         include_system_message=include_system_message,
     )
@@ -310,6 +323,7 @@ def prepare_google_batch_grading_jsonl(
     output_path: Path,
     *,
     reasoning_effort: str | None = "low",
+    judge_model: str = "gemini-4-hydrogen",
     max_output_tokens: int = 4096,
     skip_errored: bool = True,
     include_system_message: bool = True,
@@ -337,6 +351,9 @@ def prepare_google_batch_grading_jsonl(
         dataset_by_id,
         output_path,
         build_item=_build_google_item,
+        backend="google",
+        judge_model=judge_model,
+        reasoning_effort=reasoning_effort,
         skip_errored=skip_errored,
         include_system_message=include_system_message,
     )
