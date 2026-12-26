@@ -4,13 +4,13 @@ import argparse
 import json
 import re
 import sys
-from math import comb
+from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, NonNegativeFloat, NonNegativeInt, PositiveFloat
 
-from healthcare_ai_eval.metrics import wilson_ci
+from healthcare_ai_eval.metrics import mcnemar_counts, wilson_ci
 
 ROOT = Path(__file__).resolve().parents[1]
 START = "<!-- BEGIN generated MedAgentBench results -->"
@@ -55,6 +55,7 @@ class Run(Aggregate):
     outTok: NonNegativeInt
     rateIn: NonNegativeFloat
     rateOut: NonNegativeFloat
+    rateCached: NonNegativeFloat
     cost0: PositiveFloat
     cost80: PositiveFloat
     strict: Families
@@ -81,8 +82,28 @@ class Run(Aggregate):
             key in COMPARISONS and (self.withdrawn or self.utc)
         ):
             raise ValueError(f"{key}: invalid timing changes")
-        if self.cost80 > self.cost0 or (key == "medgemma2" and self.cost80 != self.cost0):
-            raise ValueError(f"{key}: inconsistent costs")
+        if not self.inTok or not self.outTok or self.reasTok > round(self.outTok / 300):
+            raise ValueError(f"{key}: inconsistent token totals")
+        if key == "medgemma2":
+            if (
+                any((self.rateIn, self.rateOut, self.rateCached))
+                or self.cost0 != self.cost80
+                or self.cost0 != 0.99
+            ):
+                raise ValueError("BF16 uses the frozen GPU estimate")
+        else:
+            if self.rateCached > self.rateIn:
+                raise ValueError(f"{key}: invalid cached input rate")
+            # Cache hit share applies only to input. Output already includes thinking.
+            for share, cost in (("0", self.cost0), ("0.8", self.cost80)):
+                cached = Decimal(share) * self.inTok
+                total = (
+                    (self.inTok - cached) * Decimal(str(self.rateIn))
+                    + cached * Decimal(str(self.rateCached))
+                    + self.outTok * Decimal(str(self.rateOut))
+                ) / 1_000_000
+                if round(total, 2) != Decimal(str(cost)):
+                    raise ValueError(f"{key}: cost disagrees with tokens at cache share {share}")
         metadata = self.model_dump(
             include={
                 "name",
@@ -142,10 +163,14 @@ def paired_p(left, right, discordant):
     """Two-sided exact McNemar test using the discordant strict verdicts."""
     a, b = sum(left.strict), sum(right.strict)
     gap = abs(a - b)
-    if not gap <= discordant <= min(a + b, 600 - a - b) or (discordant - gap) % 2:
+    # Each pair must be possible within each of the ten matched 30-task families.
+    pairs = list(zip(left.strict, right.strict, strict=True))
+    low = sum(abs(x - y) for x, y in pairs)
+    high = sum(min(x + y, 60 - x - y) for x, y in pairs)
+    if not low <= discordant <= high or (discordant - gap) % 2:
         raise ValueError("Inconsistent paired counts")
-    tail = sum(comb(discordant, i) for i in range((discordant - gap) // 2 + 1))
-    return f"{min(1, 2 * tail / 2**discordant):.3f}"
+    result = mcnemar_counts((discordant + gap) // 2, (discordant - gap) // 2)
+    return f"{result['exact_p_value']:.3f}"
 
 
 def context(study):

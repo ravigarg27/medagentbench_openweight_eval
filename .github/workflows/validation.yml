@@ -1,0 +1,25 @@
+name: Evaluation validation
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Check tracked publication boundaries
+        run: python reporting/check_publication.py
+      - name: Install locked environment
+        run: |
+          python -m pip install uv
+          uv sync --locked --extra dev
+      - run: .venv/bin/ruff check src tests reporting infra
+      - run: .venv/bin/python -m reporting.generate --check
+      - run: .venv/bin/python -m pytest -q -rs

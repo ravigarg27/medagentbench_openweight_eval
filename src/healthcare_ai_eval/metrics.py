@@ -73,6 +73,13 @@ def mcnemar_test(
 
     b = sum(1 for a, c in zip(outcomes_a, outcomes_b, strict=True) if a and not c)
     c = sum(1 for a, c in zip(outcomes_a, outcomes_b, strict=True) if not a and c)
+    return mcnemar_counts(b, c)
+
+
+def mcnemar_counts(b: int, c: int) -> dict[str, float | int]:
+    """Exact paired test from the two off-diagonal cells of a matched binary table."""
+    if b < 0 or c < 0:
+        raise ValueError("Discordant counts cannot be negative")
     discordant = b + c
 
     if discordant == 0:
