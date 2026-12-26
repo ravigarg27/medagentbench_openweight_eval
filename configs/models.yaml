@@ -287,19 +287,19 @@ models:
     zdr_verified: true # Live-verified via Vercel /v1/models (strict_audited_zdr=some) + ZDR probe 2026-12-24
     notes: "Compact generalist MoE baseline ($0.06 / $0.36 per 1M tokens)."
 
-  # --- Self-Hosted A100 80GB GPU VM (Modal / Hyperstack / RunPod Secure) ---
+  # --- Self-Hosted A100 80GB GPU VM (Modal Serverless vLLM: $30/mo free credits) ---
   - id: medgemma-2-26b-moe
     display_name: MedGemma 2 26B MoE
     lab: Google Research
     tier: medical_specialized_on_prem
     enabled: true
-    status: pending_slug_verification
+    status: pinned
     provider: self_hosted_vllm
-    billing_bucket: gpu_vm_a100_80gb
-    api_key_env: null
-    base_url_env: LOCAL_OPENAI_BASE_URL
+    billing_bucket: modal_free_a100_80gb
+    api_key_env: MODAL_VLLM_API_KEY
+    base_url_env: MODAL_VLLM_BASE_URL
     provider_route: local/medgemma-2-26b-moe
-    checkpoint_id: google/medgemma-2-26b-a4b # Verify exact HF repo ID before Phase 2
+    checkpoint_id: google/medgemma-2-26B-A4B-it
     params_total: "26B"
     params_active: "4B"
     precision: bf16_or_fp8_preferred
@@ -307,11 +307,11 @@ models:
     decoding:
       temperature: 0.0
       reasoning_effort: null
-      max_output_tokens: 65536
+      max_output_tokens: 16384
     zdr_mode: self_hosted
     zdr_tier: self_hosted
-    zdr_verified: false # Self-hosted GPU VM; flip to true once local VM isolation is verified
-    notes: "Not hosted on Vercel or Ollama Cloud. Published MedAgentBench anchor: 86.3%."
+    zdr_verified: true # Live-verified single-tenant Modal vLLM container (infra/modal_vllm_server.py, bearer auth, no prompt logging) 2026-12-25
+    notes: "Served via infra/modal_vllm_server.py (BF16 on A100-80GB, $30/mo free Modal credits, scales to 0 after 3 min idle). Published MedAgentBench anchor: 86.3%."
 
   # --- Closed Frontier Anchor (Completed on MedAgentBench; disabled for subsequent benchmarks) ---
   - id: gemini-4-neon

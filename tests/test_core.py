@@ -743,22 +743,23 @@ class TestHealthBenchAdapterAndRunner(unittest.TestCase):
         repo_root = Path(__file__).resolve().parent.parent
         models_yaml = repo_root / "configs" / "models.yaml"
 
-        # Only audited-ZDR Vercel routes may carry zdr_verified=True; non-audited,
-        # self-hosted (unverified), and consumer AI Studio routes must stay False.
+        # Only audited-ZDR Vercel routes and verified single-tenant self-hosted routes may carry
+        # zdr_verified=True; non-audited and consumer AI Studio routes must stay False.
         raw_models = yaml.safe_load(models_yaml.read_text(encoding="utf-8"))["models"]
         by_id = {entry["id"]: entry for entry in raw_models}
-        for unverified_id in ("mistral-5-flash", "medgemma-2-26b-moe", "gemini-4-neon"):
+        for unverified_id in ("mistral-5-flash", "gemini-4-neon"):
             self.assertFalse(
                 by_id[unverified_id].get("zdr_verified"),
                 f"Model {unverified_id!r} must keep zdr_verified=False",
             )
+        self.assertTrue(by_id["medgemma-2-26b-moe"].get("zdr_verified"))
         self.assertFalse(by_id["gemini-4-neon"].get("enabled"))
         for entry in raw_models:
             if entry.get("zdr_verified"):
                 self.assertIn(
                     entry.get("zdr_tier"),
-                    {"audited_zdr", "strict_audited_zdr"},
-                    f"Model {entry['id']!r} marked zdr_verified without audited tier",
+                    {"audited_zdr", "strict_audited_zdr", "self_hosted"},
+                    f"Model {entry['id']!r} marked zdr_verified without audited/self_hosted tier",
                 )
 
         vercel_cfg = load_model_config(models_yaml, "deepseek-v4.1-flash-1214")
