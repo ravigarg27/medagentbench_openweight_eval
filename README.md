@@ -1,21 +1,49 @@
-# MedAgentBench Open Weight Evaluation
+# How do open-weight models perform on MedAgentBench?
 
 <!-- BEGIN generated MedAgentBench results -->
-Across 11 runs, nine open-weight models and Gemini 4 Neon attempted the same 300 tasks. Gemma 4 ran twice, with thinking off and on. The primary cohort includes eight open-weight runs. Gemini, MedGemma BF16 and Gemma with thinking enabled are separate comparisons.
+**Inkling 2 Small passed 202 of 300 tasks, one fewer than Gemini 4 Neon.** At historical list prices, the same 300 tasks cost an estimated \$3.05 for Inkling and \$23.66 for Gemini. Kimi K3.1 Pro was close behind with 200 passes.
 
-[Research tables](reports/medagentbench_tables.md) · [Interactive blog](index.html) · [Published site](https://ravigarg27.github.io/medagentbench_openweight_eval/) · [Strict replay](reports/medagentbench_historical_revalidation.md) · [Adjusted audit](reports/medagentbench_adjusted_revalidation.md) · [Failure analysis](reports/medagentbench_rq3_error_analysis.md)
+The totals hide an important difference. **The grader gave Inkling and Gemini different verdicts on 57 tasks.** Inkling alone passed 28 of them, and Gemini alone passed 29. On orthopedic referrals, for example, Inkling passed 30 of 30 and Gemini passed 11. Accepting Gemini’s referral notes as lists closed that gap.
 
-## What the replay established
+[**Explore the interactive report →**](https://ravigarg27.github.io/medagentbench_openweight_eval/) · [Results by task](reports/medagentbench_tables.md#task-families) · [Failure analysis](reports/medagentbench_rq3_error_analysis.md)
 
-The frozen grader reproduced 1,914 passes and 1,385 failures. One MedGemma BF16 exception remains a historical miss. A diagnostic bounds check would raise its strict count to 171 and adjusted count to 232. The table preserves the original denominator and 3 length failures.
+## What we tested
 
-**Adjusted benchmark accuracy** adds credit for supported answers and actions after selected formatting, field-shape and timestamp changes. The audit withdrew 6 credits with conflicting times and accepted 4 equivalent UTC timestamps. Primary adjusted passes changed from 2,001 to **1,999/2,400 (83.29%)**. Rankings stayed the same. No independent clinician adjudication took place.
+We compared nine open-weight models with Gemini 4 Neon on [Stanford’s MedAgentBench](https://github.com/stanfordmlgroup/MedAgentBench). Each model worked through the same 300 tasks in a simulated hospital record system. Tasks ranged from finding a patient’s latest glucose reading to deciding whether to order a follow-up test. Models had up to eight turns to query records, submit simulated orders and return an answer.
 
-Of 1,002 primary strict misses, 574 received format credit and 27 received shape or timestamp credit. Of the remaining 401, retrieval, payload and turn-limit labels account for 336 (83.8%). Two narrow order repairs recovered **114 of the original 399** substantive misses offline. The impact of changing retrieval remains untested.
+We ran Gemma 4 twice, with thinking off and on, for **11 runs and 3,300 trajectories** in total.
+
+## Main findings
+
+- **The scoring rules mattered.** Across eight primary open-weight runs, models passed 1,398 of 2,400 tasks (58.25%) under the official grader. After allowing equivalent answer formats, order fields and timestamps, the score rose to 1,999 of 2,400 (83.29%). Answer formatting alone accounted for 574 of 1,002 strict misses (57.3%).
+- **Qwen4 had the lowest estimated API cost.** At \$0.26 for all 300 tasks, it passed 165 under strict grading and 251 after adjustment. Inkling passed 37 more tasks under strict grading for \$2.79 more.
+- **Thinking added time with little change in strict passes.** Gemma 4 went from 141 to 143 strict passes as mean time rose from 3.7 to 19.6 seconds per task. Its adjusted score improved more, from 58.7% to 64.7%.
+- **MedGemma 2 BF16 outscored both Gemma 4 runs** with 170 strict passes and 231 adjusted passes. The runs also differed in serving configuration, so this comparison cannot isolate the effect of medical training.
 
 ## Standings
 
-Each row covers 300 tasks. Intervals are 95% Wilson intervals. Costs use recorded token counts and historical list rates with a hypothetical 80% cache scenario. BF16 shows GPU compute in both columns.
+Sorted by **strict passes** under Stanford’s grader. **Adjusted** adds credit when the recorded answer and action satisfy the benchmark after specific changes to formatting, order fields or timestamp representation. Both scores measure benchmark performance. No clinician independently assessed the trajectories.
+
+| Model | Strict / 300 | Adjusted / 300 | Cost per 300 | Mean time per task |
+|---|---:|---:|---:|---:|
+| Gemini 4 Neon | 203 (67.7%) | 290 (96.7%) | \$23.66 | 20.7s |
+| Inkling 2 Small | 202 (67.3%) | 283 (94.3%) | \$3.05 | 6.3s |
+| Kimi K3.1 Pro | 200 (66.7%) | 287 (95.7%) | \$14.07 | 5.9s |
+| Amazon Ergo 1.0 | 187 (62.3%) | 262 (87.3%) | \$5.92 | 4.5s |
+| GLM 5.3 | 183 (61.0%) | 263 (87.7%) | \$6.20 | 3.0s |
+| DeepSeek V4.1 Flash | 182 (60.7%) | 253 (84.3%) | \$1.01 | 4.1s |
+| MedGemma 2 26B (BF16) | 170 (56.7%) | 231 (77.0%) | \$0.99 | 31.4s |
+| Qwen4 35B A3B | 165 (55.0%) | 251 (83.7%) | \$0.26 | 2.5s |
+| Gemma 4 26B (Think) | 143 (47.7%) | 194 (64.7%) | \$0.79 | 19.6s |
+| Gemma 4 26B (Off) | 141 (47.0%) | 176 (58.7%) | \$0.52 | 3.7s |
+| Mistral 5 Flash | 138 (46.0%) | 224 (74.7%) | \$1.23 | 4.8s |
+
+API estimates use recorded tokens and uncached list prices. MedGemma’s figure covers GPU compute only. The [paired tests](reports/medagentbench_tables.md#paired-strict-comparisons) do not establish that the leading models are equivalent.
+
+<details>
+<summary>95% Wilson intervals, additional passes and estimated costs with 80% input caching</summary>
+
+Each interval describes one run across 300 tasks. It does not capture variation across repeated runs. The cache scenario discounts 80% of input tokens and leaves output prices unchanged.
 
 | Model | Strict | Added | Adjusted | Remaining | Uncached | Cached | Mean time |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -31,46 +59,64 @@ Each row covers 300 tasks. Intervals are 95% Wilson intervals. Costs use recorde
 | Gemma 4 26B (Think) | 143 · 47.7% (42.1% to 53.3%) | +51 | 194 · 64.7% (59.1% to 69.9%) | 106 | \$0.79 | \$0.41 | 19.6s |
 | Gemma 4 26B (Off) | 141 · 47.0% (41.4% to 52.6%) | +35 | 176 · 58.7% (53.0% to 64.1%) | 124 | \$0.52 | \$0.16 | 3.7s |
 
-Gemini scores 271/300 adjusted if its 19 referral note lists receive no credit. The table accepts these lists. Strict scores remain unchanged under either interpretation.
+</details>
 
-[30-case audit sample](audits/medagentbench_failure_audit.csv) · [Literature notes](docs/medagentbench-literature-versions-and-tool-use.md)
+## Where the agents struggled
+
+The eight primary runs exclude Gemini, MedGemma BF16 and Gemma with thinking enabled. After adjustment, **401 tasks still failed** in those runs.
+
+| What went wrong | Cases |
+|---|---:|
+| The agent missed a record or selected the wrong value | 182 |
+| The submitted order had incorrect fields or structure | 141 |
+| The agent omitted an order or placed an extra one | 63 |
+| The agent ran out of turns | 13 |
+| The agent calculated the wrong age | 2 |
+
+Of the 63 order decisions, 57 involved the same ambiguity. When a patient had no prior HbA1c result, the prompt specified how to report the missing value. The grader also expected a new order.
+
+**How much could software fix?** We replayed saved orders after adding a missing `Patient/` prefix to matching identifiers or removing brackets around a single order. Those two edits recovered **114 of 399 misses (28.6%)** in the original analysis. The revised analysis above uses 401 misses after timing checks. Testing better chart retrieval requires new runs because a different search result can change the agent’s next action.
+
+## How to interpret the scores
+
+A model can report the right lab value with units and fail a grader expecting just a number. Adjusted scoring checks the value against the reference and keeps the recorded order history. It cannot establish that a model is safe for patient care.
+
+The treatment of referral notes matters for the adjusted ranking. Gemini scored **96.7%** when we accepted 19 notes supplied as lists. Requiring the single object shown in the prompt lowers its adjusted score to **90.3%**, below Kimi and Inkling. Its strict score stays at 67.7%.
+
+[Scoring rules and sensitivity analysis](reports/medagentbench_adjusted_revalidation.md) · [Strict grader replay](reports/medagentbench_historical_revalidation.md) · [30-case audit sample](audits/medagentbench_failure_audit.csv) · [Related research](docs/medagentbench-literature-versions-and-tool-use.md)
 <!-- END generated MedAgentBench results -->
 
-## Quickstart & Reproducibility
+## Reproduce the results
 
-Regenerate public results offline with `.venv/bin/python -m reporting.generate`. Add `--check` to detect drift. See the [reporting guide](reporting/README.md).
+### Verify the published numbers
 
-### Execution settings
+With Python 3.11 or newer and [uv](https://docs.astral.sh/uv/), run the following commands from the repository root. They use the public aggregates and require no model credentials or FHIR server.
 
-The CLI uses [protocol settings](configs/protocol.yaml) for smoke counts, replicates, retries, checkpoint directories, resume behavior, trace paths and HealthBench bootstrap resampling. [Benchmark settings](configs/benchmarks.yaml) supply the MedAgentBench turn limit and HealthBench judge defaults. Decoding precedence runs from protocol defaults to [model settings](configs/models.yaml) to explicit CLI flags. A model can explicitly omit a parameter with YAML `null`.
-
-Both synchronous and asynchronous entry points use the same task loop. Use `--dry-run` to inspect a plan without model calls. Smoke tests default to 20 MedAgentBench tasks or 15 HealthBench tasks. Batch submission remains opt-in. The study plan and model registry cover more configurations than the 11 historical runs above.
-
-### Prerequisites
-- **Python `>= 3.11`** and **[`uv`](https://docs.astral.sh/uv/)**
-- **Docker or OrbStack** (for local HAPI FHIR R4 image `jyxsu6/medagentbench:latest`)
-- API key in `.env` (copy from [`.env.example`](.env.example)) for your OpenAI compatible gateway or local server (`vLLM`, `llama.cpp`, `oMLX`).
-
-### Install & Verify
 ```bash
-uv sync --extra dev --extra observability --extra benchmarks
-uv run pytest -v
-uv run ruff check src tests
-uv run hc-eval status
+uv sync --locked --extra dev
+uv run python -m reporting.generate --check
+uv run pytest -q
 ```
 
-### Run & Grade MedAgentBench Locally
+The [reporting guide](reporting/README.md) explains how to rebuild the tables and [standalone article](index.html). Tests that require private trajectories or local datasets skip in a public checkout.
+
+### Run a new evaluation
+
+1. Clone [MedAgentBench](https://github.com/stanfordmlgroup/MedAgentBench) into `external/MedAgentBench`. Follow Stanford’s instructions to obtain `refsol.py` and place it in `external/MedAgentBench/src/server/tasks/medagentbench/`.
+2. Copy [`.env.example`](.env.example) to `.env` and configure the provider for your chosen [model](configs/models.yaml).
+3. Start the local FHIR server with Docker or OrbStack and check the plan without making model calls.
+
 ```bash
-# 1. Start the local HAPI FHIR R4 server
 docker compose -f infra/docker-compose.fhir.yml up -d medagentbench-fhir
+uv run hc-eval smoke-test --benchmark medagentbench --model qwen4-35b-a3b --dry-run
+```
 
-# 2. Place Stanford's official refsol.py into:
-#    external/MedAgentBench/src/server/tasks/medagentbench/refsol.py
+The following commands make live model calls and may incur charges. The smoke test selects two tasks from each of the ten task families. The full run saves trajectories locally for strict grading.
 
-# 3. Smoke test 20 stratified tasks (Task 1 through Task 10)
-uv run hc-eval smoke-test --benchmark medagentbench --model qwen4-35b-a3b --limit 20 --export-html
-
-# 4. Run all 300 tasks and grade deterministically
+```bash
+uv run hc-eval smoke-test --benchmark medagentbench --model qwen4-35b-a3b --export-html
 uv run hc-eval run --benchmark medagentbench --model qwen4-35b-a3b --run-id example-mab
 uv run hc-eval grade --benchmark medagentbench --input runs/medagentbench/example-mab__qwen4-35b-a3b.jsonl
 ```
+
+See the [experiment protocol](configs/protocol.yaml) and [benchmark settings](configs/benchmarks.yaml) for defaults. Model settings override protocol decoding defaults, and explicit CLI flags take precedence. Keep credentials, raw trajectories and FHIR responses local.

@@ -224,7 +224,16 @@ def context(study):
     if study.no_paging + study.no_retry + study.rejected_dates > retrieval - count("withdrawn"):
         raise ValueError("Too many historical retrieval labels")
     off, on = runs["gemmaOff"], runs["gemmaThink"]
+    inkling, neon = runs["inkling"], runs["neon"]
+    gap = sum(neon.strict) - sum(inkling.strict)
     values = dict(
+        inkling_referrals=inkling.strict[7],
+        neon_referrals=neon.strict[7],
+        inkling_only=(study.discordant_inkling - gap) // 2,
+        neon_only=(study.discordant_inkling + gap) // 2,
+        inkling_lead=sum(inkling.strict) - sum(runs["qwen4"].strict),
+        inkling_premium=f"{inkling.cost0 - runs['qwen4'].cost0:.2f}",
+        strict_pct=f"{strict / total:.2%}",
         models="[\n      " + ",\n      ".join(map(json.dumps, models)) + "\n    ]",
         p_inkling=paired_p(runs["neon"], runs["inkling"], study.discordant_inkling),
         p_kimi=paired_p(runs["neon"], runs["kimi"], study.discordant_kimi),
@@ -261,7 +270,13 @@ def context(study):
         extra=decision - study.missing_baseline,
         **study.model_dump(exclude={"models"}),
     )
-    standings, scores, failures, families = [], [], [], []
+    leaderboard, standings, scores, failures, families = [], [], [], [], []
+    for m in sorted(models, key=lambda m: -m["strict"]):
+        s, a = m["strict"], m["clin"]
+        leaderboard.append(
+            f"| {m['name']} | {s} ({s / 3:.1f}%) | {a} ({a / 3:.1f}%) | "
+            f"\\${m['cost0']:.2f} | {m['lat']}s |"
+        )
     for m in models:
         key, name, s, a = m["id"], m["name"], m["strict"], m["clin"]
         r = runs[key]
@@ -285,6 +300,7 @@ def context(study):
         families.append(f"| {name} | " + " | ".join(f"{x} / {y}" for x, y in pairs) + " |")
     bf = runs["medgemma2"]
     values.update(
+        leaderboard="\n".join(leaderboard),
         standings="\n".join(standings),
         scores="\n".join(scores),
         failures="\n".join(failures),

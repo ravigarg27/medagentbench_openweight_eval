@@ -36,11 +36,21 @@ def test_public_report_totals():
     assert [sum(m["dna"][i] for m in primary) for i in range(6)] == [141, 182, 63, 13, 2, 0]
     readme = (ROOT / "README.md").read_text()
     tables = (ROOT / "reports/medagentbench_tables.md").read_text()
+    overview, details = readme.split("<details>", 1)
+    ranking = sorted(models, key=lambda m: -m["strict"])
+    rows = [line for line in overview.splitlines() if line.startswith("| ")][1:]
+    for row, model in zip(rows, ranking, strict=True):
+        s, a = model["strict"], model["clin"]
+        assert row == (
+            f"| {model['name']} | {s} ({s / 3:.1f}%) | {a} ({a / 3:.1f}%) | "
+            f"\\${model['cost0']:.2f} | {model['lat']}s |"
+        )
+    assert "Inkling alone passed 28 of them, and Gemini alone passed 29" in overview
     for m in models:
         assert sum(m["sCats"]) == m["strict"]
         assert sum(m["cCats"]) == m["clin"] == m["strict"] + m["fmt"] + m["spec"] + m["noteR4"]
         assert sum(m["dna"]) == m["real"] == 300 - m["clin"]
-        line = next(line for line in readme.splitlines() if line.startswith(f"| {m['name']} |"))
+        line = next(line for line in details.splitlines() if line.startswith(f"| {m['name']} |"))
         for field in ("strict", "clin"):
             assert f"{m[field]} · {m[field] / 3:.1f}% ({m[field + 'Ci']})" in line
         assert tables.count(f"| {m['name']} |") == 3
