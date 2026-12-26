@@ -232,7 +232,7 @@ def test_terminal_batch_failure_returns_error(dataset, answer, tmp_path, monkeyp
     source = tmp_path / "run.jsonl"
     write_jsonl(source, [answer])
     monkeypatch.setattr(
-        "healthcare_ai_eval.cli.collect_openai_batch",
+        "healthcare_ai_eval.grading.collect_openai_batch",
         Mock(
             return_value={
                 "batch_id": "job",

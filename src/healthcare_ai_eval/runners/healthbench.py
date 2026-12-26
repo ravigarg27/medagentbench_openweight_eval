@@ -14,7 +14,6 @@ Supports:
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -28,10 +27,8 @@ from healthcare_ai_eval.llm_client import (
     RETRYABLE_STATUS_CODES,
     AdaptiveRateLimiter,
     AsyncChatFn,
-    AsyncOpenAICompatChatClient,
     ChatFn,
     ChatResult,
-    OpenAICompatChatClient,
     build_extra_body,
     build_request_meta,
     estimate_cost_usd,
@@ -39,7 +36,7 @@ from healthcare_ai_eval.llm_client import (
     strip_route_prefix,
     validate_model_config_preflight,
 )
-from healthcare_ai_eval.runners.base import BaseBenchmarkRunner
+from healthcare_ai_eval.runners.base import AsyncBenchmarkRunner
 from healthcare_ai_eval.schemas import TrajectoryRecord, TurnRecord
 from healthcare_ai_eval.tracing import TraceSink
 
@@ -55,13 +52,12 @@ __all__ = [
 ]
 
 
-class HealthBenchRunner(BaseBenchmarkRunner):
+class HealthBenchRunner(AsyncBenchmarkRunner):
     """Adapter for `openai/healthbench-professional` (no Docker required)."""
 
     benchmark_name = "healthbench_professional"
     dua_restricted = False
     allow_concurrent_tasks = True
-    use_async_concurrency = True
 
     def __init__(
         self,
@@ -89,65 +85,11 @@ class HealthBenchRunner(BaseBenchmarkRunner):
         self.stream = stream
         self.idle_timeout = idle_timeout
         self._tasks: dict[str, dict[str, Any]] = {}
-        cfg_copy = dict(model_config) if model_config else {}
-        self._compat_client = OpenAICompatChatClient(
-            cfg_copy,
-            max_retries=max_retries,
-            initial_backoff_seconds=initial_backoff_seconds,
-            backoff_multiplier=backoff_multiplier,
-            request_timeout=request_timeout,
+        self._configure_chat(
+            model_config, max_retries=max_retries, initial_backoff_seconds=initial_backoff_seconds,
+            backoff_multiplier=backoff_multiplier, request_timeout=request_timeout,
+            stream=stream, idle_timeout=idle_timeout,
         )
-        self._async_client = AsyncOpenAICompatChatClient(
-            cfg_copy,
-            max_retries=max_retries,
-            initial_backoff_seconds=initial_backoff_seconds,
-            backoff_multiplier=backoff_multiplier,
-            request_timeout=request_timeout,
-            stream=stream,
-            idle_timeout=idle_timeout,
-        )
-
-    def close(self) -> None:
-        self._compat_client.close()
-
-    async def aclose(self) -> None:
-        await self._async_client.aclose()
-
-    @property
-    def model_config(self) -> dict[str, Any]:
-        return self._compat_client.model_config
-
-    @model_config.setter
-    def model_config(self, value: Mapping[str, Any]) -> None:
-        cfg = dict(value)
-        self._compat_client.model_config = cfg
-        self._async_client.model_config = dict(cfg)
-
-    @property
-    def max_retries(self) -> int:
-        return self._compat_client.max_retries
-
-    @max_retries.setter
-    def max_retries(self, value: int) -> None:
-        self._compat_client.max_retries = value
-        self._async_client.max_retries = value
-
-    @property
-    def request_timeout(self) -> float:
-        return self._compat_client.request_timeout
-
-    @request_timeout.setter
-    def request_timeout(self, value: float) -> None:
-        self._compat_client.request_timeout = value
-        self._async_client.request_timeout = value
-
-    @property
-    def _client(self) -> Any | None:
-        return self._compat_client._client
-
-    @_client.setter
-    def _client(self, value: Any | None) -> None:
-        self._compat_client._client = value
 
     def load_tasks(self, *, limit: int | None = None) -> list[str]:
         """Load dataset tasks into memory and return ordered task IDs."""
@@ -177,16 +119,6 @@ class HealthBenchRunner(BaseBenchmarkRunner):
     def reset_environment(self, task_id: str) -> None:
         # Stateless API benchmark: nothing to reset between tasks.
         return None
-
-    def _get_client(self) -> Any:
-        return self._compat_client.get_client()
-
-    def _call_openai_compat(
-        self,
-        messages: list[dict[str, str]],
-        request_meta: dict[str, Any],
-    ) -> ChatResult:
-        return self._compat_client.call(messages, request_meta)
 
     def _prepare_task_inputs(
         self,
@@ -284,31 +216,6 @@ class HealthBenchRunner(BaseBenchmarkRunner):
             dua_restricted=False,
         )
 
-    def run_task(
-        self,
-        *,
-        run_id: str,
-        task_id: str,
-        model_id: str,
-        replicate: int = 0,
-    ) -> TrajectoryRecord:
-        row, messages, raw_messages, system_prompt_hash, request_meta = (
-            self._prepare_task_inputs(task_id=task_id, model_id=model_id)
-        )
-        caller = self.chat_fn or self._call_openai_compat
-        result = caller(messages, request_meta)
-        return self._build_trajectory_record(
-            run_id=run_id,
-            task_id=task_id,
-            model_id=model_id,
-            replicate=replicate,
-            row=row,
-            raw_messages=raw_messages,
-            system_prompt_hash=system_prompt_hash,
-            request_meta=request_meta,
-            result=result,
-        )
-
     async def run_task_async(
         self,
         *,
@@ -321,24 +228,7 @@ class HealthBenchRunner(BaseBenchmarkRunner):
         row, messages, raw_messages, system_prompt_hash, request_meta = (
             self._prepare_task_inputs(task_id=task_id, model_id=model_id)
         )
-        if self.async_chat_fn is not None:
-            if rate_limiter is not None:
-                async with rate_limiter.acquire():
-                    result = await self.async_chat_fn(messages, request_meta)
-                await rate_limiter.on_success()
-            else:
-                result = await self.async_chat_fn(messages, request_meta)
-        elif self.chat_fn is not None:
-            if rate_limiter is not None:
-                async with rate_limiter.acquire():
-                    result = await asyncio.to_thread(self.chat_fn, messages, request_meta)
-                await rate_limiter.on_success()
-            else:
-                result = await asyncio.to_thread(self.chat_fn, messages, request_meta)
-        else:
-            result = await self._async_client.call(
-                messages, request_meta, rate_limiter=rate_limiter
-            )
+        result = await self._chat(messages, request_meta, rate_limiter)
         return self._build_trajectory_record(
             run_id=run_id,
             task_id=task_id,

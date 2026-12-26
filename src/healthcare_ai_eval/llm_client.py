@@ -14,7 +14,9 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
+
+from healthcare_ai_eval.pricing import estimate_cost_usd as estimate_cost_usd
 
 ChatResult = dict[str, Any]
 ChatFn = Callable[[list[dict[str, str]], dict[str, Any]], ChatResult]
@@ -56,15 +58,11 @@ def strip_route_prefix(provider_route: str) -> str:
     return provider_route
 
 
-def _deep_merge_dicts(
-    base: Mapping[str, Any], override: Mapping[str, Any]
-) -> dict[str, Any]:
+def _deep_merge_dicts(base: Mapping[str, Any], override: Mapping[str, Any]) -> dict[str, Any]:
     """Return a new dict recursively merging `override` into `base` without mutating inputs."""
     merged: dict[str, Any] = {}
     for key, val in base.items():
-        merged[key] = (
-            _deep_merge_dicts(val, {}) if isinstance(val, Mapping) else copy.deepcopy(val)
-        )
+        merged[key] = _deep_merge_dicts(val, {}) if isinstance(val, Mapping) else copy.deepcopy(val)
     for key, val in override.items():
         existing = merged.get(key)
         if isinstance(existing, Mapping) and isinstance(val, Mapping):
@@ -185,35 +183,6 @@ def extract_chat_usage(response: Any) -> dict[str, Any]:
     return out
 
 
-def estimate_cost_usd(
-    result: Mapping[str, Any],
-    model_config: Mapping[str, Any],
-    in_tokens: int,
-    out_tokens: int,
-) -> float:
-    """Use gateway-reported cost if present, else compute from optional model_config pricing."""
-    explicit = result.get("estimated_cost_usd")
-    if explicit is not None:
-        return float(explicit)
-    pricing = model_config.get("pricing")
-    if isinstance(pricing, Mapping):
-        in_rate = float(pricing.get("input_per_1m", 0.0) or 0.0)
-        cached_rate = pricing.get("cached_input_per_1m")
-        out_rate = float(pricing.get("output_per_1m", 0.0) or 0.0)
-        if in_rate or out_rate:
-            cached_tok = int(result.get("cached_input_tokens", 0) or 0)
-            if cached_rate is not None and cached_tok > 0:
-                billable_cached = min(cached_tok, in_tokens)
-                uncached_in = max(0, in_tokens - billable_cached)
-                return (
-                    (uncached_in / 1_000_000.0) * in_rate
-                    + (billable_cached / 1_000_000.0) * float(cached_rate)
-                    + (out_tokens / 1_000_000.0) * out_rate
-                )
-            return (in_tokens / 1_000_000.0) * in_rate + (out_tokens / 1_000_000.0) * out_rate
-    return 0.0
-
-
 def extract_reasoning_text(message: Any) -> str | None:
     """Extract hidden reasoning text across OpenAI/OpenRouter/Ollama/vLLM response shapes."""
     extras = getattr(message, "model_extra", None) or {}
@@ -224,11 +193,7 @@ def extract_reasoning_text(message: Any) -> str | None:
         or get_field(message, "reasoning_content", None)
     )
     if isinstance(reasoning, Mapping):
-        reasoning = (
-            reasoning.get("text")
-            or reasoning.get("summary")
-            or reasoning.get("content")
-        )
+        reasoning = reasoning.get("text") or reasoning.get("summary") or reasoning.get("content")
     reasoning_details = extras.get("reasoning_details") or get_field(
         message, "reasoning_details", None
     )
@@ -254,27 +219,19 @@ def validate_model_config_preflight(
     """Validate model_config consistency, enabled flag, and required API env vars."""
     cfg_id = model_config.get("id")
     if cfg_id is not None and cfg_id != model_id:
-        raise ValueError(
-            f"model_id {model_id!r} does not match model_config['id'] {cfg_id!r}."
-        )
+        raise ValueError(f"model_id {model_id!r} does not match model_config['id'] {cfg_id!r}.")
     if model_config.get("enabled") is False:
         raise ValueError(f"Model {model_id!r} is disabled (enabled: false) in model_config.")
     if not require_env:
         return
     if not model_config:
-        raise ValueError(
-            f"model_config must be provided for live API calls (model {model_id!r})."
-        )
+        raise ValueError(f"model_config must be provided for live API calls (model {model_id!r}).")
     api_key_env = model_config.get("api_key_env")
     if api_key_env and not os.environ.get(str(api_key_env)):
-        raise OSError(
-            f"Missing required API key env var {api_key_env!r} for model {model_id!r}."
-        )
+        raise OSError(f"Missing required API key env var {api_key_env!r} for model {model_id!r}.")
     base_url_env = model_config.get("base_url_env")
     if not base_url_env or not os.environ.get(str(base_url_env)):
-        raise OSError(
-            f"Missing required base URL env var {base_url_env!r} for model {model_id!r}."
-        )
+        raise OSError(f"Missing required base URL env var {base_url_env!r} for model {model_id!r}.")
 
 
 def build_request_meta(model_config: Mapping[str, Any], model_id: str) -> dict[str, Any]:
@@ -347,9 +304,7 @@ class VercelBudgetGuard:
         if max_window_spend_usd is not None and (
             not math.isfinite(max_window_spend_usd) or max_window_spend_usd <= 0
         ):
-            raise ValueError(
-                f"max_window_spend_usd must be > 0, got {max_window_spend_usd}"
-            )
+            raise ValueError(f"max_window_spend_usd must be > 0, got {max_window_spend_usd}")
         if check_every_tasks < 1:
             raise ValueError(f"check_every_tasks must be >= 1, got {check_every_tasks}")
         if min_payg_balance_usd is not None and not math.isfinite(min_payg_balance_usd):
@@ -427,9 +382,7 @@ class AdaptiveRateLimiter:
         if increase_every < 1:
             raise ValueError(f"increase_every must be >= 1, got {increase_every}")
         if not (0.0 < decrease_factor < 1.0):
-            raise ValueError(
-                f"decrease_factor must be in (0, 1), got {decrease_factor}"
-            )
+            raise ValueError(f"decrease_factor must be in (0, 1), got {decrease_factor}")
         self.max_concurrency = max_concurrency
         self.min_concurrency = min_concurrency
         self.increase_every = increase_every
@@ -514,11 +467,7 @@ class AdaptiveRateLimiter:
                 reduced = int(self._current_limit * self.decrease_factor)
                 self._current_limit = max(self.min_concurrency, reduced)
                 self._last_decrease_at = now
-            cooldown = (
-                retry_after
-                if retry_after is not None
-                else self.default_cooldown_seconds
-            )
+            cooldown = retry_after if retry_after is not None else self.default_cooldown_seconds
             if cooldown > 0:
                 self._cooldown_until = max(self._cooldown_until, now + cooldown)
             cond.notify_all()
@@ -552,6 +501,93 @@ def _build_chat_kwargs(
     if extra_body:
         kwargs["extra_body"] = extra_body
     return kwargs
+
+
+def _parse_response(response: Any, latency_ms: float) -> ChatResult:
+    choices = getattr(response, "choices", None) or []
+    if not choices:
+        raise ValueError("API returned empty choices list.")
+    choice = choices[0]
+    msg = choice.message
+    finish_reason = getattr(choice, "finish_reason", None)
+    if msg.content is None or not msg.content.strip():
+        if finish_reason == "length":
+            raise EmptyLengthLimitError("API returned empty content (finish_reason='length').")
+        raise ValueError(f"API returned empty content (finish_reason={finish_reason!r}).")
+    usage_info = extract_chat_usage(response)
+    out: ChatResult = {
+        "content": msg.content,
+        "reasoning_content": extract_reasoning_text(msg),
+        "input_tokens": usage_info["input_tokens"],
+        "cached_input_tokens": usage_info["cached_input_tokens"],
+        "output_tokens": usage_info["output_tokens"],
+        "reasoning_tokens": usage_info["reasoning_tokens"],
+        "latency_ms": latency_ms,
+    }
+    if "estimated_cost_usd" in usage_info:
+        out["estimated_cost_usd"] = usage_info["estimated_cost_usd"]
+    return out
+
+
+_Response = TypeVar("_Response")
+
+
+async def request_with_retry(
+    operation: Callable[[], Awaitable[_Response]],
+    *,
+    limiter: AdaptiveRateLimiter | None,
+    max_retries: int,
+    initial_backoff_seconds: float,
+    backoff_multiplier: float = 2.0,
+) -> _Response:
+    """Apply one retry budget and rate-limit policy to chat and direct judging."""
+    import openai
+
+    for attempt in range(max_retries + 1):
+        try:
+            if limiter is not None:
+                async with limiter.acquire():
+                    result = await operation()
+                await limiter.on_success()
+            else:
+                result = await operation()
+            return result
+        except EmptyLengthLimitError:
+            raise
+        except openai.APIStatusError as exc:
+            resp_obj = getattr(exc, "response", None)
+            headers = getattr(resp_obj, "headers", None)
+            if exc.status_code == 429 and limiter is not None:
+                await limiter.on_rate_limit(parse_retry_after(headers))
+            if exc.status_code in RETRYABLE_STATUS_CODES and attempt < max_retries:
+                wait = compute_retry_delay(
+                    attempt,
+                    status_code=exc.status_code,
+                    headers=headers,
+                    initial_backoff_seconds=initial_backoff_seconds,
+                    backoff_multiplier=backoff_multiplier,
+                )
+                if wait > 0:
+                    await asyncio.sleep(wait)
+                continue
+            raise
+        except (
+            openai.APIConnectionError,
+            openai.APITimeoutError,
+            StreamIdleTimeoutError,
+            ValueError,
+        ):
+            if attempt < max_retries:
+                wait = compute_retry_delay(
+                    attempt,
+                    initial_backoff_seconds=initial_backoff_seconds,
+                    backoff_multiplier=backoff_multiplier,
+                )
+                if wait > 0:
+                    await asyncio.sleep(wait)
+                continue
+            raise
+    raise RuntimeError("Provider retries exhausted.")
 
 
 class OpenAICompatChatClient:
@@ -622,31 +658,12 @@ class OpenAICompatChatClient:
             self.model_config, self.default_max_output_tokens, messages, request_meta
         )
 
-        response = None
-        choice = None
-        msg = None
-        latency_ms = 0.0
         for attempt in range(self.max_retries + 1):
             start = time.perf_counter()
             try:
                 response = client.chat.completions.create(**kwargs)
                 latency_ms = (time.perf_counter() - start) * 1000.0
-                choices = getattr(response, "choices", None) or []
-                if not choices:
-                    raise ValueError("API returned empty choices list.")
-                choice = choices[0]
-                msg = choice.message
-                finish_reason = getattr(choice, "finish_reason", None)
-                if msg.content is None or not msg.content.strip():
-                    if finish_reason == "length":
-                        # Deterministic reasoning-loop truncation: never retry 4x at temp=0!
-                        raise EmptyLengthLimitError(
-                            "API returned empty content (finish_reason='length')."
-                        )
-                    raise ValueError(
-                        f"API returned empty content (finish_reason={finish_reason!r})."
-                    )
-                break
+                return _parse_response(response, latency_ms)
             except EmptyLengthLimitError:
                 raise
             except openai.APIStatusError as exc:
@@ -675,20 +692,7 @@ class OpenAICompatChatClient:
                     continue
                 raise
 
-        assert response is not None and choice is not None and msg is not None
-        usage_info = extract_chat_usage(response)
-        out: ChatResult = {
-            "content": msg.content,
-            "reasoning_content": extract_reasoning_text(msg),
-            "input_tokens": usage_info["input_tokens"],
-            "cached_input_tokens": usage_info["cached_input_tokens"],
-            "output_tokens": usage_info["output_tokens"],
-            "reasoning_tokens": usage_info["reasoning_tokens"],
-            "latency_ms": latency_ms,
-        }
-        if "estimated_cost_usd" in usage_info:
-            out["estimated_cost_usd"] = usage_info["estimated_cost_usd"]
-        return out
+        raise RuntimeError("Chat completion retries exhausted.")
 
 
 class AsyncOpenAICompatChatClient:
@@ -718,9 +722,7 @@ class AsyncOpenAICompatChatClient:
         self.stream = stream
         self.idle_timeout = idle_timeout
         self.first_chunk_timeout = (
-            first_chunk_timeout
-            if first_chunk_timeout is not None
-            else max(idle_timeout, 60.0)
+            first_chunk_timeout if first_chunk_timeout is not None else max(idle_timeout, 60.0)
         )
         self.max_connections = max_connections
         self.rate_limiter = rate_limiter
@@ -730,9 +732,7 @@ class AsyncOpenAICompatChatClient:
 
     def get_client(self) -> Any:
         loop = asyncio.get_running_loop()
-        if self._client is not None and (
-            self._client_loop is None or self._client_loop is loop
-        ):
+        if self._client is not None and (self._client_loop is None or self._client_loop is loop):
             return self._client
         import openai
 
@@ -833,9 +833,7 @@ class AsyncOpenAICompatChatClient:
                     self.idle_timeout if received_any_chunk else self.first_chunk_timeout
                 )
                 try:
-                    chunk = await asyncio.wait_for(
-                        aiter.__anext__(), timeout=chunk_timeout
-                    )
+                    chunk = await asyncio.wait_for(aiter.__anext__(), timeout=chunk_timeout)
                 except StopAsyncIteration:
                     break
                 except TimeoutError as exc:
@@ -879,9 +877,7 @@ class AsyncOpenAICompatChatClient:
             raise ValueError(f"Incomplete stream (finish_reason={finish_reason!r})")
         content = "".join(content_parts)
         if not content.strip():
-            raise ValueError(
-                f"API returned empty content (finish_reason={finish_reason!r})."
-            )
+            raise ValueError(f"API returned empty content (finish_reason={finish_reason!r}).")
 
         usage_info = (
             extract_chat_usage(last_usage_chunk)
@@ -913,7 +909,6 @@ class AsyncOpenAICompatChatClient:
         *,
         rate_limiter: AdaptiveRateLimiter | None = None,
     ) -> ChatResult:
-        import openai
 
         client = self.get_client()
         kwargs = _build_chat_kwargs(
@@ -921,51 +916,13 @@ class AsyncOpenAICompatChatClient:
         )
         limiter = rate_limiter if rate_limiter is not None else self.rate_limiter
 
-        for attempt in range(self.max_retries + 1):
-            try:
-                if limiter is not None:
-                    async with limiter.acquire():
-                        result = await self._execute_single_attempt(client, kwargs)
-                    await limiter.on_success()
-                else:
-                    result = await self._execute_single_attempt(client, kwargs)
-                return result
-            except EmptyLengthLimitError:
-                raise
-            except openai.APIStatusError as exc:
-                resp_obj = getattr(exc, "response", None)
-                headers = getattr(resp_obj, "headers", None)
-                if exc.status_code == 429 and limiter is not None:
-                    await limiter.on_rate_limit(parse_retry_after(headers))
-                if exc.status_code in RETRYABLE_STATUS_CODES and attempt < self.max_retries:
-                    wait = compute_retry_delay(
-                        attempt,
-                        status_code=exc.status_code,
-                        headers=headers,
-                        initial_backoff_seconds=self.initial_backoff_seconds,
-                        backoff_multiplier=self.backoff_multiplier,
-                    )
-                    if wait > 0:
-                        await asyncio.sleep(wait)
-                    continue
-                raise
-            except (
-                openai.APIConnectionError,
-                openai.APITimeoutError,
-                StreamIdleTimeoutError,
-                ValueError,
-            ):
-                if attempt < self.max_retries:
-                    wait = compute_retry_delay(
-                        attempt,
-                        initial_backoff_seconds=self.initial_backoff_seconds,
-                        backoff_multiplier=self.backoff_multiplier,
-                    )
-                    if wait > 0:
-                        await asyncio.sleep(wait)
-                    continue
-                raise
-        raise RuntimeError("Async chat completion retries exhausted.")
+        return await request_with_retry(
+            lambda: self._execute_single_attempt(client, kwargs),
+            limiter=limiter,
+            max_retries=self.max_retries,
+            initial_backoff_seconds=self.initial_backoff_seconds,
+            backoff_multiplier=self.backoff_multiplier,
+        )
 
     async def _execute_single_attempt(
         self,
@@ -978,30 +935,4 @@ class AsyncOpenAICompatChatClient:
         start = time.perf_counter()
         response = await client.chat.completions.create(**kwargs)
         latency_ms = (time.perf_counter() - start) * 1000.0
-        choices = getattr(response, "choices", None) or []
-        if not choices:
-            raise ValueError("API returned empty choices list.")
-        choice = choices[0]
-        msg = choice.message
-        finish_reason = getattr(choice, "finish_reason", None)
-        if msg.content is None or not msg.content.strip():
-            if finish_reason == "length":
-                raise EmptyLengthLimitError(
-                    "API returned empty content (finish_reason='length')."
-                )
-            raise ValueError(
-                f"API returned empty content (finish_reason={finish_reason!r})."
-            )
-        usage_info = extract_chat_usage(response)
-        out: ChatResult = {
-            "content": msg.content,
-            "reasoning_content": extract_reasoning_text(msg),
-            "input_tokens": usage_info["input_tokens"],
-            "cached_input_tokens": usage_info["cached_input_tokens"],
-            "output_tokens": usage_info["output_tokens"],
-            "reasoning_tokens": usage_info["reasoning_tokens"],
-            "latency_ms": latency_ms,
-        }
-        if "estimated_cost_usd" in usage_info:
-            out["estimated_cost_usd"] = usage_info["estimated_cost_usd"]
-        return out
+        return _parse_response(response, latency_ms)

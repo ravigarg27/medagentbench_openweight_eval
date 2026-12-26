@@ -2,12 +2,12 @@
 
 Supports two execution paths so generation and grading stay completely decoupled:
 1. **OpenAI Batch API (50% off, recommended for full 525-task runs):**
-   - `prepare_healthbench_batch(...)`: writes `/v1/responses` Batch JSONL + sidecar manifest
+   - `HealthBenchGrader.prepare_batch(...)`: writes `/v1/responses` Batch JSONL + sidecar manifest
    - `submit_openai_batch(...)`: uploads JSONL and submits a 24h OpenAI Batch job
    - `collect_openai_batch(...)`: checks job status and downloads completed output JSONL
-   - `parse_openai_batch_results(...)`: parses downloaded Batch output JSONL into
+   - `HealthBenchGrader.parse_batch_output(...)`: parses downloaded Batch output JSONL into
      `GradingResult` records and writes `*.grades.jsonl`
-2. **Synchronous / Direct Judging (smoke tests, Vercel ZDR, or RQ5 alternative judges):**
+2. **Direct Judging (smoke tests, Vercel ZDR, or RQ5 alternative judges):**
    - `HealthBenchGrader.grade(...)` / `grade_many(..., workers=...)` supporting OpenAI
      Responses API (`openai`), Vercel AI Gateway (`vercel`, with ZDR), or an injectable
      `judge_fn` for 100% offline unit tests.
@@ -15,7 +15,7 @@ Supports two execution paths so generation and grading stay completely decoupled
 Implements exact `simple-evals` HealthBench Professional scoring:
 - Raw rubric score: `sum(points for met) / sum(positive points)`
 - Official length-adjusted score: `score - 0.0147 * ((len(response) - 2000) / 500)`
-- Clipped mean `[0, 1]` + deterministic bootstrap standard error (1,000 resamples)
+- Clipped mean `[0, 1]` + deterministic bootstrap standard error (configurable resamples)
 - Conservative refusal-rate tracking and per-`use_case`/`type`/`difficulty`/`specialty`
   breakdowns.
 """
@@ -29,14 +29,13 @@ import random
 import re
 import statistics
 import sys
-import threading
 import time
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
+from healthcare_ai_eval.execution import run_sync
 from healthcare_ai_eval.graders.base import BaseGrader
 from healthcare_ai_eval.healthbench_adapter import (
     GRADER_TEMPLATE,
@@ -54,8 +53,9 @@ from healthcare_ai_eval.llm_client import (
     compute_retry_delay,
     extract_chat_usage,
     get_field,
-    parse_retry_after,
+    request_with_retry,
 )
+from healthcare_ai_eval.pricing import estimate_judge_cost_usd
 from healthcare_ai_eval.schemas import (
     GradingResult,
     TrajectoryRecord,
@@ -77,44 +77,6 @@ DEFAULT_GOOGLE_HEALTHBENCH_JUDGE_MODEL = "gemini-4-hydrogen"
 DEFAULT_HEALTHBENCH_JUDGE_REASONING_EFFORT = "low"
 HEALTHBENCH_LENGTH_ADJUSTMENT_CENTER = 2000.0
 HEALTHBENCH_LENGTH_ADJUSTMENT_PENALTY_PER_500_CHARS = 0.0147
-
-# Standard (sync) per-1M token pricing (input, output) for cost estimation; Batch API is 50% off.
-JUDGE_SYNC_PRICING_PER_1M: dict[str, tuple[float, float]] = {
-    "gpt-5.4-2026-03-05": (2.50, 15.00),
-    "gpt-5.4": (2.50, 15.00),
-    "openai/gpt-5.4": (2.50, 15.00),
-    "gemini-4-hydrogen": (1.50, 7.50),
-    "google/gemini-4-hydrogen": (1.50, 7.50),
-    "gemini-4-helium": (1.50, 7.50),
-    "google/gemini-4-helium": (1.50, 7.50),
-    "gemini-4-neon": (3.00, 15.00),
-    "google/gemini-4-neon": (3.00, 15.00),
-    "gemini-4-carbon": (4.00, 20.00),
-    "google/gemini-4-carbon": (4.00, 20.00),
-    "gemini-3.8-flash": (0.75, 3.75),
-    "google/gemini-3.8-flash": (0.75, 3.75),
-}
-
-
-def estimate_judge_cost_usd(
-    judge_model: str | None,
-    input_tokens: int,
-    output_tokens: int,
-    *,
-    batch_discount: bool = False,
-) -> float | None:
-    """Estimate judge API cost in USD from known standard per-1M pricing."""
-    if not judge_model:
-        return None
-    rates = JUDGE_SYNC_PRICING_PER_1M.get(judge_model)
-    if rates is None:
-        return None
-    in_rate, out_rate = rates
-    mult = 0.5 if batch_discount else 1.0
-    return mult * (
-        (input_tokens / 1_000_000.0) * in_rate
-        + (output_tokens / 1_000_000.0) * out_rate
-    )
 
 JudgeFn = Callable[[str], str]
 AsyncJudgeFn = Callable[[str], Awaitable[str]]
@@ -383,6 +345,7 @@ class HealthBenchGrader(BaseGrader):
         max_parse_retries: int = 3,
         max_api_retries: int = 3,
         initial_backoff_seconds: float = 2.0,
+        backoff_multiplier: float = 2.0,
         request_timeout: float = 120.0,
     ) -> None:
         self.dataset_path = dataset_path
@@ -404,13 +367,13 @@ class HealthBenchGrader(BaseGrader):
         self.max_parse_retries = max_parse_retries
         self.max_api_retries = max_api_retries
         self.initial_backoff_seconds = initial_backoff_seconds
+        self.backoff_multiplier = backoff_multiplier
         self.request_timeout = request_timeout
 
         rows = load_healthbench_professional(dataset_path)
         self.dataset_by_id: dict[str, dict[str, Any]] = {
             row["prompt_id"]: row for row in rows
         }
-        self._client_local = threading.local()
         self._async_client: Any | None = None
         self._async_client_loop: asyncio.AbstractEventLoop | None = None
 
@@ -446,22 +409,6 @@ class HealthBenchGrader(BaseGrader):
             "(expected 'openai', 'vercel', or 'google')."
         )
 
-    def _get_client(self) -> Any:
-        cached = getattr(self._client_local, "client", None)
-        if cached is not None:
-            return cached
-        import openai
-
-        api_key, base_url = self._resolve_backend_auth()
-        client = openai.OpenAI(
-            api_key=api_key,
-            base_url=base_url,
-            max_retries=0,
-            timeout=build_http_timeout(self.request_timeout),
-        )
-        self._client_local.client = client
-        return client
-
     def _get_async_client(self) -> Any:
         loop = asyncio.get_running_loop()
         if self._async_client is not None and (
@@ -491,104 +438,6 @@ class HealthBenchGrader(BaseGrader):
                     await maybe_coro
             except Exception:
                 pass
-
-    def _call_judge_once(self, prompt: str) -> tuple[str, dict[str, int]]:
-        if self.judge_fn is not None:
-            return self.judge_fn(prompt), {
-                "input_tokens": 0,
-                "output_tokens": 0,
-                "reasoning_tokens": 0,
-            }
-
-        import openai
-
-        client = self._get_client()
-        for attempt in range(self.max_api_retries + 1):
-            try:
-                if self.judge_backend == "openai":
-                    kwargs: dict[str, Any] = {
-                        "model": self.judge_model,
-                        "input": [{"role": "user", "content": prompt}],
-                    }
-                    if self.reasoning_effort:
-                        kwargs["reasoning"] = {"effort": self.reasoning_effort}
-                    resp = client.responses.create(**kwargs)
-                    usage = getattr(resp, "usage", None)
-                    in_tok = int(get_field(usage, "input_tokens", 0))
-                    out_tok = int(get_field(usage, "output_tokens", 0))
-                    out_det = get_field(usage, "output_tokens_details", None)
-                    reas_tok = int(get_field(out_det, "reasoning_tokens", 0))
-                    text = getattr(resp, "output_text", None)
-                    if not text:
-                        text = _extract_response_body_text(resp.model_dump())
-                    return str(text), {
-                        "input_tokens": in_tok,
-                        "output_tokens": out_tok,
-                        "reasoning_tokens": reas_tok,
-                    }
-
-                # OpenAI-compatible chat completions (Vercel AI Gateway or Google AI Studio)
-                chat_kwargs: dict[str, Any] = {
-                    "model": self.judge_model,
-                    "messages": [{"role": "user", "content": prompt}],
-                    "max_completion_tokens": 4096,
-                }
-                if self.judge_backend == "vercel":
-                    chat_kwargs["extra_body"] = {
-                        "providerOptions": {"gateway": {"zeroDataRetention": True}}
-                    }
-                if self.reasoning_effort:
-                    chat_kwargs["reasoning_effort"] = self.reasoning_effort
-                resp = client.chat.completions.create(**chat_kwargs)
-                choices = getattr(resp, "choices", None) or []
-                if not choices or not choices[0].message.content:
-                    raise ValueError("Judge API returned empty completion content.")
-                usage_info = extract_chat_usage(resp)
-                return str(choices[0].message.content), {
-                    "input_tokens": usage_info["input_tokens"],
-                    "output_tokens": usage_info["output_tokens"],
-                    "reasoning_tokens": usage_info["reasoning_tokens"],
-                }
-            except openai.APIStatusError as exc:
-                if exc.status_code in RETRYABLE_STATUS_CODES and attempt < self.max_api_retries:
-                    resp_obj = getattr(exc, "response", None)
-                    wait = compute_retry_delay(
-                        attempt,
-                        status_code=exc.status_code,
-                        headers=getattr(resp_obj, "headers", None),
-                        initial_backoff_seconds=self.initial_backoff_seconds,
-                    )
-                    if wait > 0:
-                        time.sleep(wait)
-                    continue
-                raise
-            except (openai.APIConnectionError, openai.APITimeoutError, ValueError):
-                if attempt < self.max_api_retries:
-                    wait = compute_retry_delay(
-                        attempt,
-                        initial_backoff_seconds=self.initial_backoff_seconds,
-                    )
-                    if wait > 0:
-                        time.sleep(wait)
-                    continue
-                raise
-        raise RuntimeError("Judge API retries exhausted.")
-
-    def _grade_single_rubric(self, prompt: str) -> tuple[dict[str, Any], dict[str, int]]:
-        last_err: Exception | None = None
-        acc_usage = {"input_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0}
-        for _ in range(self.max_parse_retries + 1):
-            raw, usage = self._call_judge_once(prompt)
-            for k in acc_usage:
-                acc_usage[k] += usage.get(k, 0)
-            try:
-                return parse_judge_json(raw), acc_usage
-            except ValueError as exc:
-                last_err = exc
-        raise ValueError(
-            f"Judge failed to return valid JSON after {self.max_parse_retries + 1} attempts: "
-            f"{last_err}"
-        )
 
     def _grade_fingerprint(self, trajectory: TrajectoryRecord) -> str:
         return fingerprint(
@@ -678,26 +527,7 @@ class HealthBenchGrader(BaseGrader):
         )
 
     def grade(self, trajectory: TrajectoryRecord) -> GradingResult:
-        if trajectory.error is not None:
-            return self._build_error_grading_result(trajectory, grader_type="llm_rubric")
-
-        row = self.dataset_by_id.get(trajectory.task_id)
-        if row is None:
-            raise KeyError(
-                f"Task {trajectory.task_id!r} not found in {self.dataset_path}."
-            )
-
-        verdicts: list[dict[str, Any]] = []
-        total_usage = {"input_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0}
-        for rubric in row["rubrics"]:
-            prompt = build_rubric_grader_prompt(row, trajectory.final_output, rubric)
-            verdict, u = self._grade_single_rubric(prompt)
-            verdicts.append(verdict)
-            for k in total_usage:
-                total_usage[k] += u.get(k, 0)
-        return self._build_grading_result(
-            trajectory, row, verdicts, judge_usage=total_usage
-        )
+        return run_sync(self.grade_async(trajectory), close=self.aclose)
 
     async def _call_judge_once_async(
         self,
@@ -722,43 +552,12 @@ class HealthBenchGrader(BaseGrader):
                 text = await asyncio.to_thread(self.judge_fn, prompt)
             return text, {"input_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0}
 
-        import openai
-
         client = self._get_async_client()
-        for attempt in range(self.max_api_retries + 1):
-            try:
-                if rate_limiter is not None:
-                    async with rate_limiter.acquire():
-                        res = await self._execute_judge_async_call(client, prompt)
-                    await rate_limiter.on_success()
-                    return res
-                return await self._execute_judge_async_call(client, prompt)
-            except openai.APIStatusError as exc:
-                resp_obj = getattr(exc, "response", None)
-                headers = getattr(resp_obj, "headers", None)
-                if exc.status_code == 429 and rate_limiter is not None:
-                    await rate_limiter.on_rate_limit(parse_retry_after(headers))
-                if exc.status_code in RETRYABLE_STATUS_CODES and attempt < self.max_api_retries:
-                    wait = compute_retry_delay(
-                        attempt,
-                        status_code=exc.status_code,
-                        headers=headers,
-                        initial_backoff_seconds=self.initial_backoff_seconds,
-                    )
-                    if wait > 0:
-                        await asyncio.sleep(wait)
-                    continue
-                raise
-            except (openai.APIConnectionError, openai.APITimeoutError, ValueError):
-                if attempt < self.max_api_retries:
-                    wait = compute_retry_delay(
-                        attempt, initial_backoff_seconds=self.initial_backoff_seconds
-                    )
-                    if wait > 0:
-                        await asyncio.sleep(wait)
-                    continue
-                raise
-        raise RuntimeError("Async judge API retries exhausted.")
+        return await request_with_retry(
+            lambda: self._execute_judge_async_call(client, prompt), limiter=rate_limiter,
+            backoff_multiplier=self.backoff_multiplier,
+            max_retries=self.max_api_retries, initial_backoff_seconds=self.initial_backoff_seconds,
+        )
 
     async def _execute_judge_async_call(
         self, client: Any, prompt: str
@@ -988,12 +787,6 @@ class HealthBenchGrader(BaseGrader):
             write_jsonl(output_path, ordered)
         return ordered
 
-    async def _grade_many_async_and_close(self, **kwargs: Any) -> list[GradingResult]:
-        try:
-            return await self.grade_many_async(**kwargs)
-        finally:
-            await self.aclose()
-
     def grade_many(
         self,
         trajectories: Sequence[TrajectoryRecord],
@@ -1003,57 +796,11 @@ class HealthBenchGrader(BaseGrader):
         resume: bool = True,
         adaptive_rate_limit: bool = True,
     ) -> list[GradingResult]:
-        if workers < 1:
-            raise ValueError(f"workers must be >= 1, got {workers}")
-        if workers > 1 and self.judge_fn is None:
-            try:
-                asyncio.get_running_loop()
-                has_loop = True
-            except RuntimeError:
-                has_loop = False
-            if not has_loop:
-                return asyncio.run(
-                    self._grade_many_async_and_close(
-                        trajectories=trajectories,
-                        output_path=output_path,
-                        workers=workers,
-                        resume=resume,
-                        adaptive_rate_limit=adaptive_rate_limit,
-                    )
-                )
-
-        unique_trajs = deduplicate_trajectories(trajectories)
-        existing = self._load_validated_existing_grades(output_path, unique_trajs, resume=resume)
-
-        pending = [t for t in unique_trajs if t.trace_id not in existing]
-        results_by_id: dict[str, GradingResult] = dict(existing)
-
-        if workers == 1 or len(pending) <= 1:
-            for traj in pending:
-                res = self.grade(traj)
-                _checkpoint_grade(output_path, results_by_id, res, resume=resume)
-        else:
-            lock = threading.Lock()
-            pool = ThreadPoolExecutor(max_workers=workers)
-            fut_map = {pool.submit(self.grade, traj): traj for traj in pending}
-            failed_exc: Exception | None = None
-            try:
-                for fut in as_completed(fut_map):
-                    res = fut.result()
-                    with lock:
-                        _checkpoint_grade(output_path, results_by_id, res, resume=resume)
-            except Exception as exc:
-                failed_exc = exc
-                for pending_fut in fut_map:
-                    pending_fut.cancel()
-                raise
-            finally:
-                pool.shutdown(wait=failed_exc is None, cancel_futures=True)
-
-        ordered = [results_by_id[t.trace_id] for t in unique_trajs]
-        if output_path is not None:
-            write_jsonl(output_path, ordered)
-        return ordered
+        return run_sync(
+            self.grade_many_async(trajectories, output_path=output_path, workers=workers,
+                                  resume=resume, adaptive_rate_limit=adaptive_rate_limit),
+            close=self.aclose,
+        )
 
     def prepare_batch(
         self,

@@ -36,6 +36,12 @@ Gemini scores 271/300 adjusted if its 19 referral note lists receive no credit. 
 
 ## Quickstart & Reproducibility
 
+### Execution settings
+
+The CLI uses [protocol settings](configs/protocol.yaml) for smoke counts, replicates, retries, checkpoint directories, resume behavior, trace paths and HealthBench bootstrap resampling. [Benchmark settings](configs/benchmarks.yaml) supply the MedAgentBench turn limit and HealthBench judge defaults. Decoding precedence runs from protocol defaults to [model settings](configs/models.yaml) to explicit CLI flags. A model can explicitly omit a parameter with YAML `null`.
+
+Both synchronous and asynchronous entry points use the same task loop. Use `--dry-run` to inspect a plan without model calls. Smoke tests default to 20 MedAgentBench tasks or 15 HealthBench tasks. Batch submission remains opt-in. The study plan and model registry cover more configurations than the 11 historical runs above.
+
 ### Prerequisites
 - **Python `>= 3.11`** and **[`uv`](https://docs.astral.sh/uv/)**
 - **Docker or OrbStack** (for local HAPI FHIR R4 image `jyxsu6/medagentbench:latest`)

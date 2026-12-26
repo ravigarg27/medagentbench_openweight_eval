@@ -27,15 +27,12 @@ import httpx
 from healthcare_ai_eval.llm_client import (
     AdaptiveRateLimiter,
     AsyncChatFn,
-    AsyncOpenAICompatChatClient,
     ChatFn,
-    ChatResult,
-    OpenAICompatChatClient,
     build_request_meta,
     estimate_cost_usd,
     validate_model_config_preflight,
 )
-from healthcare_ai_eval.runners.base import BaseBenchmarkRunner
+from healthcare_ai_eval.runners.base import AsyncBenchmarkRunner
 from healthcare_ai_eval.schemas import ToolCallRecord, TrajectoryRecord, TurnRecord
 from healthcare_ai_eval.tracing import TraceSink
 
@@ -351,7 +348,7 @@ def load_medagentbench_functions(func_path: Path) -> list[dict[str, Any]]:
     return list(json.loads(func_path.read_text(encoding="utf-8")))
 
 
-class MedAgentBenchRunner(BaseBenchmarkRunner):
+class MedAgentBenchRunner(AsyncBenchmarkRunner):
     """Adapter for `stanfordmlgroup/MedAgentBench` (verbatim AgentBench text-command loop)."""
 
     benchmark_name = "medagentbench"
@@ -359,7 +356,6 @@ class MedAgentBenchRunner(BaseBenchmarkRunner):
     # Verified in external/MedAgentBench: POST calls are mocked in Python so HAPI FHIR is
     # 100% read-only, making concurrent task execution safe and 6x-10x faster.
     allow_concurrent_tasks = True
-    use_async_concurrency = True
 
     def __init__(
         self,
@@ -408,28 +404,13 @@ class MedAgentBenchRunner(BaseBenchmarkRunner):
         self._tasks: dict[str, dict[str, Any]] = {}
         self._funcs: list[dict[str, Any]] = []
         self._funcs_json: str = "[]"
-        cfg_copy = dict(model_config) if model_config else {}
-        self._compat_client = OpenAICompatChatClient(
-            cfg_copy,
-            max_retries=max_retries,
-            initial_backoff_seconds=initial_backoff_seconds,
-            backoff_multiplier=backoff_multiplier,
-            request_timeout=request_timeout,
-        )
-        self._async_client = AsyncOpenAICompatChatClient(
-            cfg_copy,
-            max_retries=max_retries,
-            initial_backoff_seconds=initial_backoff_seconds,
-            backoff_multiplier=backoff_multiplier,
-            request_timeout=request_timeout,
-            stream=stream,
-            idle_timeout=idle_timeout,
+        self._configure_chat(
+            model_config, max_retries=max_retries, initial_backoff_seconds=initial_backoff_seconds,
+            backoff_multiplier=backoff_multiplier, request_timeout=request_timeout,
+            stream=stream, idle_timeout=idle_timeout,
         )
         self._async_fhir_client: Any | None = None
         self._async_fhir_loop: asyncio.AbstractEventLoop | None = None
-
-    def close(self) -> None:
-        self._compat_client.close()
 
     def _get_async_fhir_client(self) -> Any | None:
         loop = asyncio.get_running_loop()
@@ -455,25 +436,6 @@ class MedAgentBenchRunner(BaseBenchmarkRunner):
                 await fhir_client.aclose()
             except Exception:
                 pass
-
-    @property
-    def model_config(self) -> dict[str, Any]:
-        return self._compat_client.model_config
-
-    @model_config.setter
-    def model_config(self, value: Mapping[str, Any]) -> None:
-        cfg = dict(value)
-        self._compat_client.model_config = cfg
-        self._async_client.model_config = dict(cfg)
-
-    @property
-    def max_retries(self) -> int:
-        return self._compat_client.max_retries
-
-    @max_retries.setter
-    def max_retries(self, value: int) -> None:
-        self._compat_client.max_retries = value
-        self._async_client.max_retries = value
 
     @property
     def tasks_by_id(self) -> dict[str, dict[str, Any]]:
@@ -528,187 +490,6 @@ class MedAgentBenchRunner(BaseBenchmarkRunner):
         # in Python, so the HAPI FHIR server is 100% read-only during evaluation.
         return None
 
-    def _call_openai_compat(
-        self,
-        messages: list[dict[str, str]],
-        request_meta: dict[str, Any],
-    ) -> ChatResult:
-        return self._compat_client.call(messages, request_meta)
-
-    def run_task(
-        self,
-        *,
-        run_id: str,
-        task_id: str,
-        model_id: str,
-        replicate: int = 0,
-    ) -> TrajectoryRecord:
-        case = self._tasks[task_id]
-        funcs_json = (
-            self._funcs_json
-            if (self._funcs_json != "[]" or not self._funcs)
-            else json.dumps(self._funcs)
-        )
-        prompt_text = MEDAGENTBENCH_PROMPT.format(
-            api_base=self.fhir_api_base,
-            functions=funcs_json,
-            context=case["context"],
-            question=case["instruction"],
-        )
-        prompt_hash = _MEDAGENTBENCH_PROMPT_HASH
-
-        request_meta = build_request_meta(self.model_config, model_id)
-        provider_route = request_meta["provider_route"]
-        decoding = request_meta["decoding"]
-
-        caller = self.chat_fn or self._call_openai_compat
-        fhir_getter = self.fhir_get_fn or (
-            lambda url: send_fhir_get_request(url, timeout=self.fhir_timeout)
-        )
-
-        messages: list[dict[str, str]] = [{"role": "user", "content": prompt_text}]
-        turns: list[TurnRecord] = [
-            TurnRecord(turn_index=0, role="user", content=prompt_text)
-        ]
-
-        total_in = 0
-        total_out = 0
-        total_reas = 0
-        total_latency = 0.0
-        total_cost = 0.0
-        final_output = ""
-        task_error: str | None = None
-
-        if self.max_rounds < 1:
-            raise ValueError(f"max_rounds must be >= 1, got {self.max_rounds}")
-
-        for _round_idx in range(self.max_rounds):
-            try:
-                result = caller(list(messages), request_meta)
-                raw_content = result.get("content")
-                if raw_content is None:
-                    raise ValueError("Model returned None content.")
-            except Exception as exc:
-                task_error = f"{type(exc).__name__}: {exc}"
-                final_output = ""
-                break
-            content = str(raw_content)
-            reasoning_content = result.get("reasoning_content")
-            in_tok = int(result.get("input_tokens", 0))
-            out_tok = int(result.get("output_tokens", 0))
-            reas_tok = int(result.get("reasoning_tokens", 0))
-            latency_ms = float(result.get("latency_ms", 0.0))
-            step_cost = estimate_cost_usd(result, self.model_config, in_tok, out_tok)
-
-            total_in += in_tok
-            total_out += out_tok
-            total_reas += reas_tok
-            total_latency += latency_ms
-            total_cost += step_cost
-
-            messages.append({"role": "assistant", "content": content})
-
-            # Verbatim fence-stripping from external/MedAgentBench
-            cleaned = (
-                content.strip().replace("```tool_code", "").replace("```", "").strip()
-            )
-            tool_calls: list[ToolCallRecord] = []
-            env_reply: str | None = None
-            should_stop = False
-
-            if cleaned.startswith("GET"):
-                url = cleaned[3:].strip() + "&_format=json"
-                t0 = time.perf_counter()
-                if allowed_fhir_url(url, self.fhir_api_base):
-                    get_res = fhir_getter(url)
-                else:
-                    get_res = {"error": "GET outside the configured FHIR base or malformed URL"}
-                if get_res.get("connection_error") or get_res.get("status_code", 0) >= 500:
-                    raise FhirServerUnreachableError(
-                        f"FHIR request failed during {task_id}: {get_res.get('error')}"
-                    )
-                tool_ms = (time.perf_counter() - t0) * 1000.0
-                if "data" in get_res:
-                    payload_str = str(get_res["data"])
-                    tool_calls.append(
-                        ToolCallRecord(
-                            name="GET",
-                            arguments={"url": url},
-                            response_status=str(get_res.get("status_code", 200)),
-                            response_payload=payload_str,
-                            latency_ms=tool_ms,
-                        )
-                    )
-                    env_reply = (
-                        f"Here is the response from the GET request:\n{get_res['data']}. "
-                        "Please call FINISH if you have got answers for all the questions "
-                        "and finished all the requested tasks"
-                    )
-                else:
-                    err_str = str(get_res.get("error", "Unknown GET error"))
-                    tool_calls.append(
-                        ToolCallRecord(
-                            name="GET",
-                            arguments={"url": url},
-                            response_status="error",
-                            latency_ms=tool_ms,
-                            error=err_str,
-                        )
-                    )
-                    env_reply = f"Error in sending the GET request: {err_str}"
-
-            else:
-                tool_calls, env_reply, final_output, should_stop = (
-                    _parse_non_get_action(cleaned)
-                )
-
-            turns.append(
-                TurnRecord(
-                    turn_index=len(turns),
-                    role="assistant",
-                    content=content,
-                    reasoning_content=reasoning_content,
-                    tool_calls=tool_calls,
-                    input_tokens=in_tok,
-                    output_tokens=out_tok,
-                    reasoning_tokens=reas_tok,
-                    latency_ms=latency_ms,
-                )
-            )
-
-            if should_stop:
-                break
-
-            if env_reply is not None:
-                messages.append({"role": "user", "content": env_reply})
-                turns.append(
-                    TurnRecord(turn_index=len(turns), role="user", content=env_reply)
-                )
-
-        task_category = task_id.split("_", 1)[0]
-        return TrajectoryRecord(
-            run_id=run_id,
-            benchmark=self.benchmark_name,
-            task_id=task_id,
-            model_id=model_id,
-            replicate=replicate,
-            specialty=task_category,
-            system_prompt_hash=prompt_hash,
-            provider_route=provider_route,
-            checkpoint_id=str(self.model_config.get("checkpoint_id") or model_id),
-            serving_precision=str(self.model_config.get("precision") or "api"),
-            decoding=decoding,
-            turns=turns,
-            final_output=final_output,
-            total_input_tokens=total_in,
-            total_output_tokens=total_out,
-            total_reasoning_tokens=total_reas,
-            total_latency_ms=total_latency,
-            estimated_cost_usd=total_cost,
-            error=task_error,
-            dua_restricted=False,
-        )
-
     async def run_task_async(
         self,
         *,
@@ -752,29 +533,6 @@ class MedAgentBenchRunner(BaseBenchmarkRunner):
         if self.max_rounds < 1:
             raise ValueError(f"max_rounds must be >= 1, got {self.max_rounds}")
 
-        async def _call_model() -> ChatResult:
-            if self.async_chat_fn is not None:
-                if rate_limiter is not None:
-                    async with rate_limiter.acquire():
-                        res = await self.async_chat_fn(list(messages), request_meta)
-                    await rate_limiter.on_success()
-                    return res
-                return await self.async_chat_fn(list(messages), request_meta)
-            if self.chat_fn is not None:
-                if rate_limiter is not None:
-                    async with rate_limiter.acquire():
-                        res = await asyncio.to_thread(
-                            self.chat_fn, list(messages), request_meta
-                        )
-                    await rate_limiter.on_success()
-                    return res
-                return await asyncio.to_thread(
-                    self.chat_fn, list(messages), request_meta
-                )
-            return await self._async_client.call(
-                list(messages), request_meta, rate_limiter=rate_limiter
-            )
-
         async def _call_fhir_get(url: str) -> FhirGetResult:
             if self.async_fhir_get_fn is not None:
                 return await self.async_fhir_get_fn(url)
@@ -788,7 +546,7 @@ class MedAgentBenchRunner(BaseBenchmarkRunner):
 
         for _round_idx in range(self.max_rounds):
             try:
-                result = await _call_model()
+                result = await self._chat(list(messages), request_meta, rate_limiter)
                 raw_content = result.get("content")
                 if raw_content is None:
                     raise ValueError("Model returned None content.")

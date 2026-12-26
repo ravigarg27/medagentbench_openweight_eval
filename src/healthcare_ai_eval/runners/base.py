@@ -1,18 +1,22 @@
-"""Abstract benchmark runner with checkpointed sync + async resume-on-error skeleton."""
+"""Checkpointed asynchronous task scheduling with synchronous entry points."""
 
 from __future__ import annotations
 
 import asyncio
 import os
 import sys
-import threading
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from healthcare_ai_eval.llm_client import AdaptiveRateLimiter
+from healthcare_ai_eval.execution import run_sync
+from healthcare_ai_eval.llm_client import (
+    AdaptiveRateLimiter,
+    AsyncOpenAICompatChatClient,
+    ChatResult,
+    OpenAICompatChatClient,
+)
 from healthcare_ai_eval.schemas import (
     TrajectoryRecord,
     append_jsonl,
@@ -50,21 +54,12 @@ def _is_fatal_client_error(error: str | None) -> bool:
     return "Error code: 402" in error
 
 
-def _has_running_event_loop() -> bool:
-    try:
-        asyncio.get_running_loop()
-        return True
-    except RuntimeError:
-        return False
-
-
 class BaseBenchmarkRunner(ABC):
     """Base contract separating trajectory generation from downstream grading."""
 
     benchmark_name: str
     dua_restricted: bool = False
     allow_concurrent_tasks: bool = False
-    use_async_concurrency: bool = False
 
     def __init__(
         self,
@@ -147,9 +142,14 @@ class BaseBenchmarkRunner(ABC):
         config = getattr(self, "model_config", {})
         endpoint = os.environ.get(config.get("base_url_env") or "")
         return fingerprint(
-            self.benchmark_name, config, endpoint, getattr(self, "stream", False),
-            getattr(self, "dataset_digest", None), getattr(self, "prompt_template", None),
-            getattr(self, "_funcs", None), getattr(self, "fhir_api_base", None),
+            self.benchmark_name,
+            config,
+            endpoint,
+            getattr(self, "stream", False),
+            getattr(self, "dataset_digest", None),
+            getattr(self, "prompt_template", None),
+            getattr(self, "_funcs", None),
+            getattr(self, "fhir_api_base", None),
             getattr(self, "max_rounds", None),
         )
 
@@ -185,8 +185,7 @@ class BaseBenchmarkRunner(ABC):
             )
         if max_consecutive_fatal_errors < 0:
             raise ValueError(
-                "max_consecutive_fatal_errors must be >= 0, "
-                f"got {max_consecutive_fatal_errors}"
+                f"max_consecutive_fatal_errors must be >= 0, got {max_consecutive_fatal_errors}"
             )
 
         self.preflight_check(model_id=model_id, zdr_verified=zdr_verified)
@@ -201,7 +200,9 @@ class BaseBenchmarkRunner(ABC):
             existing = load_jsonl(path)
             for rec in existing:
                 if (rec.run_id, rec.benchmark, rec.model_id) != (
-                    run_id, self.benchmark_name, model_id
+                    run_id,
+                    self.benchmark_name,
+                    model_id,
                 ):
                     raise ValueError(f"Wrong experiment in {path}")
                 if rec.experiment_fingerprint != experiment_id and (
@@ -215,9 +216,7 @@ class BaseBenchmarkRunner(ABC):
                 if key in latest_by_key:
                     needs_compaction = True
                 latest_by_key[key] = rec
-            completed_keys = {
-                key for key, rec in latest_by_key.items() if rec.error is None
-            }
+            completed_keys = {key for key, rec in latest_by_key.items() if rec.error is None}
         else:
             if path.exists():
                 path.unlink()
@@ -301,9 +300,7 @@ class BaseBenchmarkRunner(ABC):
 
         if pending_pairs:
             rate_limiter = (
-                AdaptiveRateLimiter(max_concurrency=workers)
-                if adaptive_rate_limit
-                else None
+                AdaptiveRateLimiter(max_concurrency=workers) if adaptive_rate_limit else None
             )
             queue: asyncio.Queue[tuple[str, int]] = asyncio.Queue()
             for pair in pending_pairs:
@@ -399,12 +396,6 @@ class BaseBenchmarkRunner(ABC):
             for task_id in task_ids
         ]
 
-    async def _run_matrix_async_and_close(self, **kwargs: Any) -> list[TrajectoryRecord]:
-        try:
-            return await self.run_matrix_async(**kwargs)
-        finally:
-            await self.aclose()
-
     def run_matrix(
         self,
         *,
@@ -419,35 +410,9 @@ class BaseBenchmarkRunner(ABC):
         budget_guard: Any | None = None,
         adaptive_rate_limit: bool = True,
     ) -> list[TrajectoryRecord]:
-        """Run all (task_id, replicate) pairs with JSONL checkpointing and resume support.
-
-        Uses native `asyncio` + `AsyncOpenAI` + AIMD adaptive concurrency when `workers > 1`
-        (or streaming is enabled) on async-capable runners outside an existing event loop,
-        falling back cleanly to sync / `ThreadPoolExecutor` otherwise.
-        """
-        wants_async = (
-            self.use_async_concurrency
-            and (workers > 1 or bool(getattr(self, "stream", False)))
-            and not _has_running_event_loop()
-        )
-        if wants_async:
-            return asyncio.run(
-                self._run_matrix_async_and_close(
-                    run_id=run_id,
-                    task_ids=task_ids,
-                    model_id=model_id,
-                    replicates=replicates,
-                    zdr_verified=zdr_verified,
-                    resume=resume,
-                    max_consecutive_fatal_errors=max_consecutive_fatal_errors,
-                    workers=workers,
-                    budget_guard=budget_guard,
-                    adaptive_rate_limit=adaptive_rate_limit,
-                )
-            )
-
-        path, latest_by_key, completed_keys, pending_pairs, needs_compaction, experiment_id = (
-            self._prepare_matrix_state(
+        """Use the same scheduler and checkpoint policy for every worker count."""
+        return run_sync(
+            self.run_matrix_async(
                 run_id=run_id,
                 task_ids=task_ids,
                 model_id=model_id,
@@ -456,145 +421,122 @@ class BaseBenchmarkRunner(ABC):
                 resume=resume,
                 max_consecutive_fatal_errors=max_consecutive_fatal_errors,
                 workers=workers,
-            )
+                budget_guard=budget_guard,
+                adaptive_rate_limit=adaptive_rate_limit,
+            ),
+            close=self.aclose,
         )
-        active_guard = budget_guard if budget_guard is not None else self.budget_guard
-        if pending_pairs and active_guard is not None:
-            active_guard.check(force=True)
 
-        consecutive_fatal_errors = 0
-        stop_event = threading.Event()
 
-        def _execute_one(task_id: str, replicate: int) -> TrajectoryRecord | None:
-            if stop_event.is_set():
-                return None
-            try:
-                self.reset_environment(task_id)
-                return self.run_task(
-                    run_id=run_id,
-                    task_id=task_id,
-                    model_id=model_id,
-                    replicate=replicate,
-                )
-            except Exception as exc:
-                if getattr(exc, "abort_run", False):
-                    raise
-                return TrajectoryRecord(
-                    run_id=run_id,
-                    benchmark=self.benchmark_name,
-                    task_id=task_id,
-                    model_id=model_id,
-                    replicate=replicate,
-                    error=f"{type(exc).__name__}: {exc}",
-                    dua_restricted=self.dua_restricted,
-                )
+class AsyncBenchmarkRunner(BaseBenchmarkRunner):
+    """Async benchmarks implement one task loop for both calling conventions."""
 
-        def _checkpoint_record(key: tuple[str, int], record: TrajectoryRecord) -> None:
-            nonlocal consecutive_fatal_errors
-            record.experiment_fingerprint = experiment_id
-            append_jsonl(path, record)
-            latest_by_key[key] = record
-            if record.error is None:
-                completed_keys.add(key)
-                consecutive_fatal_errors = 0
-            elif not _is_fatal_client_error(record.error):
-                consecutive_fatal_errors = 0
-            else:
-                consecutive_fatal_errors += 1
-                if (
-                    max_consecutive_fatal_errors > 0
-                    and consecutive_fatal_errors >= max_consecutive_fatal_errors
-                ):
-                    raise RuntimeError(
-                        f"Aborting {self.benchmark_name} run {run_id!r} for "
-                        f"{model_id!r}: {consecutive_fatal_errors} consecutive "
-                        "tasks failed with a fatal client/configuration error "
-                        f"(last error: {record.error}). Check decoding/model "
-                        "settings in configs/models.yaml before retrying."
-                    )
+    def run_task(
+        self, *, run_id: str, task_id: str, model_id: str, replicate: int = 0
+    ) -> TrajectoryRecord:
+        return run_sync(
+            self.run_task_async(
+                run_id=run_id, task_id=task_id, model_id=model_id, replicate=replicate
+            ),
+            close=self.aclose,
+        )
 
-        compacted = False
+    @abstractmethod
+    async def run_task_async(
+        self,
+        *,
+        run_id: str,
+        task_id: str,
+        model_id: str,
+        replicate: int = 0,
+        rate_limiter: AdaptiveRateLimiter | None = None,
+    ) -> TrajectoryRecord:
+        """Execute a benchmark task using the caller's loop."""
 
-        def _compact_once() -> None:
-            nonlocal compacted
-            if not compacted and needs_compaction and latest_by_key:
-                write_jsonl(path, list(latest_by_key.values()))
-                compacted = True
+    def _configure_chat(
+        self,
+        model_config: Mapping[str, Any] | None,
+        *,
+        stream: bool,
+        idle_timeout: float,
+        **options: Any,
+    ) -> None:
+        config = dict(model_config or {})
+        self._async_client = AsyncOpenAICompatChatClient(
+            config, stream=stream, idle_timeout=idle_timeout, **options
+        )
+        self._compat_client = OpenAICompatChatClient(config, **options)
+        self._compat_client.model_config = self._async_client.model_config
 
-        if workers == 1 or len(pending_pairs) <= 1:
-            try:
-                for task_id, replicate in pending_pairs:
-                    record = _execute_one(task_id, replicate)
-                    if record is None:
-                        break
-                    _checkpoint_record((task_id, replicate), record)
-                    self._emit_trace(record)
-                    if active_guard is not None:
-                        active_guard.check()
-            except Exception:
-                _compact_once()
-                raise
-        else:
-            lock = threading.Lock()
-            abort_exc: Exception | None = None
-            pool = ThreadPoolExecutor(max_workers=workers)
-            fut_map = {
-                pool.submit(_execute_one, task_id, replicate): (task_id, replicate)
-                for task_id, replicate in pending_pairs
-            }
-            handled_futs: set[Any] = set()
-            try:
-                for fut in as_completed(fut_map):
-                    handled_futs.add(fut)
-                    key = fut_map[fut]
-                    try:
-                        record = fut.result()
-                    except Exception as exc:
-                        abort_exc = exc
-                        stop_event.set()
-                        for pending_fut in fut_map:
-                            pending_fut.cancel()
-                        break
-                    if record is None:
-                        continue
-                    try:
-                        with lock:
-                            _checkpoint_record(key, record)
-                        self._emit_trace(record)
-                        if active_guard is not None:
-                            active_guard.check()
-                    except Exception as exc:
-                        abort_exc = exc
-                        stop_event.set()
-                        for pending_fut in fut_map:
-                            pending_fut.cancel()
-                        break
+    def close(self) -> None:
+        self._compat_client.close()
 
-                # Drain any already-finished futures on abort so paid responses aren't lost.
-                if abort_exc is not None:
-                    for fut, key in fut_map.items():
-                        if fut in handled_futs or not fut.done() or fut.cancelled():
-                            continue
-                        try:
-                            rec = fut.result()
-                        except Exception:
-                            continue
-                        if rec is not None:
-                            with lock:
-                                rec.experiment_fingerprint = experiment_id
-                                append_jsonl(path, rec)
-                                latest_by_key[key] = rec
-            finally:
-                pool.shutdown(wait=abort_exc is None, cancel_futures=True)
+    async def aclose(self) -> None:
+        await self._async_client.aclose()
 
-            if abort_exc is not None:
-                _compact_once()
-                raise abort_exc
+    @property
+    def model_config(self) -> dict[str, Any]:
+        return self._compat_client.model_config
 
-        _compact_once()
+    @model_config.setter
+    def model_config(self, value: Mapping[str, Any]) -> None:
+        cfg = dict(value)
+        self._compat_client.model_config = cfg
+        self._async_client.model_config = cfg
 
-        return [
-            latest_by_key[(task_id, replicate)]
-            for replicate in range(replicates)
-            for task_id in task_ids
-        ]
+    @property
+    def max_retries(self) -> int:
+        return self._compat_client.max_retries
+
+    @max_retries.setter
+    def max_retries(self, value: int) -> None:
+        self._compat_client.max_retries = value
+        self._async_client.max_retries = value
+
+    @property
+    def request_timeout(self) -> float:
+        return self._compat_client.request_timeout
+
+    @request_timeout.setter
+    def request_timeout(self, value: float) -> None:
+        self._compat_client.request_timeout = value
+        self._async_client.request_timeout = value
+
+    @property
+    def _client(self) -> Any | None:
+        return self._compat_client._client
+
+    @_client.setter
+    def _client(self, value: Any | None) -> None:
+        self._compat_client._client = value
+
+    def _get_client(self) -> Any:
+        return self._compat_client.get_client()
+
+    def _call_openai_compat(
+        self,
+        messages: list[dict[str, str]],
+        request_meta: dict[str, Any],
+    ) -> ChatResult:
+        return self._compat_client.call(messages, request_meta)
+
+    async def _chat(
+        self,
+        messages: list[dict[str, str]],
+        request_meta: dict[str, Any],
+        rate_limiter: AdaptiveRateLimiter | None,
+    ) -> ChatResult:
+        if self.async_chat_fn is None and self.chat_fn is None:
+            return await self._async_client.call(messages, request_meta, rate_limiter=rate_limiter)
+
+        async def invoke() -> ChatResult:
+            if self.async_chat_fn is not None:
+                return await self.async_chat_fn(messages, request_meta)
+            return await asyncio.to_thread(self.chat_fn, messages, request_meta)
+
+        if rate_limiter is None:
+            return await invoke()
+        async with rate_limiter.acquire():
+            result = await invoke()
+        await rate_limiter.on_success()
+        return result
