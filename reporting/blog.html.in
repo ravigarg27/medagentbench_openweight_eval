@@ -4,10 +4,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>How Recent Open Weight AI Models Perform on MedAgentBench</title>
-  <meta name="description" content="A replay of 3,300 MedAgentBench trajectories shows where strict grading, answer formatting and chart retrieval change model scores.">
-  <meta property="og:title" content="How Recent Open Weight AI Models Perform on MedAgentBench">
-  <meta property="og:description" content="A replay of 3,300 MedAgentBench trajectories shows where strict grading, answer formatting and chart retrieval change model scores.">
+  <title>How well do open-weight models perform on MedAgentBench?</title>
+  <meta name="description" content="Nine open-weight models took on Gemini 4 Neon across 300 MedAgentBench tasks. Inkling finished one task behind Gemini at about one-eighth the estimated API cost.">
+  <meta property="og:title" content="How well do open-weight models perform on MedAgentBench?">
+  <meta property="og:description" content="Nine open-weight models took on Gemini 4 Neon across 300 MedAgentBench tasks. Inkling finished one task behind Gemini at about one-eighth the estimated API cost.">
   <meta property="og:type" content="article">
   <meta property="og:url" content="https://ravigarg27.github.io/medagentbench_openweight_eval/">
   <meta name="twitter:card" content="summary_large_image">
@@ -689,14 +689,14 @@
   <section class="hero">
     <div class="hero-inner">
       <div class="kicker">MedAgentBench Evaluation · December 2026</div>
-      <h1>How Recent Open Weight AI Models Perform on MedAgentBench</h1>
+      <h1>How well do open-weight models perform on MedAgentBench?</h1>
       <p class="lead">
-        I compared nine open-weight models with Gemini 4 Neon on the same 300 virtual hospital tasks, including a second run of Gemma 4 with thinking enabled. Then I replayed the saved answers to see which misses depended on how the grader reads them.
+        Inkling 2 Small passed @@inkling_strict@@ of 300 hospital tasks. Gemini 4 Neon passed @@neon_strict@@. The estimated cost of the full test was $@@inkling_cost0@@ for Inkling and $@@neon_cost0@@ for Gemini. To see where the models differed, look at the tasks they missed.
       </p>
       <div class="meta-row">
-        <span><strong>Author:</strong> Ravi Garg</span>
-        <span><strong>Updated:</strong> December 25, 2026</span>
-        <span><strong>Scale:</strong> 11 runs × 300 tasks = 3,300 trajectories</span>
+        <span><strong>By Ravi Garg</strong></span>
+        <span>December 25, 2026</span>
+        <span>10 models · 11 runs · 3,300 task attempts</span>
         <span><a href="https://github.com/ravigarg27/medagentbench_openweight_eval" target="_blank" rel="noopener">Source Code &amp; Data (GitHub)</a></span>
       </div>
     </div>
@@ -705,13 +705,13 @@
   <main class="shell">
     <aside class="toc-desktop" aria-label="Table of contents">
       <div class="toc-title">Contents</div>
-      <a href="#takeaways">1. Key Takeaways</a>
+      <a href="#takeaways">1. One task apart</a>
       <a href="#setup">2. How the Test Works</a>
       <a href="#tasks">3. The 10 Task Types</a>
       <a href="#results">4. Results</a>
       <a href="#cost">5. Cost vs Accuracy</a>
-      <a href="#grader-bugs">6. Two Grader Quirks</a>
-      <a href="#failures">7. Failure Analysis</a>
+      <a href="#grader-bugs">6. Why format matters</a>
+      <a href="#failures">7. Where agents struggled</a>
       <a href="#thinking">8. Thinking &amp; Local Hosting</a>
       <a href="#fixes">9. Practical Fixes &amp; Limits</a>
       <hr class="toc-sep">
@@ -726,64 +726,65 @@
       <details class="toc-mobile">
         <summary>Jump to a section</summary>
         <nav>
-          <a href="#takeaways">1. Key Takeaways</a>
+          <a href="#takeaways">1. One task apart</a>
           <a href="#setup">2. How the Test Works</a>
           <a href="#tasks">3. The 10 Task Types</a>
           <a href="#results">4. Results</a>
           <a href="#cost">5. Cost vs Accuracy</a>
-          <a href="#grader-bugs">6. Two Grader Quirks</a>
-          <a href="#failures">7. Failure Analysis</a>
+          <a href="#grader-bugs">6. Why format matters</a>
+          <a href="#failures">7. Where agents struggled</a>
           <a href="#thinking">8. Thinking &amp; Local Hosting</a>
           <a href="#fixes">9. Practical Fixes &amp; Limits</a>
         </nav>
       </details>
 
-      <h2 id="takeaways">1. Key Takeaways</h2>
-      <p>Gemini 4 Neon passed @@neon_strict@@ tasks, Inkling 2 Small passed @@inkling_strict@@ and Kimi K3.1 Pro passed @@kimi_strict@@. Those small gaps give us little evidence of a difference on this test. They do not establish equivalence.</p>
-      <p>One answer can contain the right number and still fail if it includes a unit. Conversely, a plausible number can refer to the wrong time. Checking both changed how I report these results.</p>
-      <div class="callout teal"><strong>What changed after replay</strong>
-      <p>The eight primary open-weight runs passed @@strict@@ of @@total@@ tasks under strict grading. With adjustments, the total moved from @@original@@ to <strong>@@adjusted@@ (@@pct@@)</strong>. I withdrew @@withdrawn@@ credits for conflicting times and accepted @@utc@@ equivalent UTC timestamps. The model ranking stayed the same.</p>
-      <p>Adjusted benchmark accuracy uses reference answers and recorded orders. No clinician independently assessed these trajectories. The scores cannot establish patient safety.</p></div>
+      <h2 id="takeaways">1. One task apart</h2>
+      <p>Imagine asking an AI assistant to send an urgent orthopedic referral. It finds the patient, writes the note and submits the order. Does it matter whether the note arrives on its own or inside a list containing just that note?</p>
+      <p>On Stanford’s MedAgentBench, that distinction was enough to separate two of the strongest models. Inkling passed <strong>@@inkling_referrals@@ of 30 referrals</strong> under the official rules. Gemini passed <strong>@@neon_referrals@@</strong>. When I took each of Gemini’s remaining notes out of its list and left the text untouched, all @@neon_noteR4@@ passed too.</p>
+      <p>Across the full benchmark, the two models finished one task apart. Yet they got different verdicts on <strong>@@discordant_inkling@@ tasks</strong>. Inkling alone passed @@inkling_only@@ of those, and Gemini alone passed @@neon_only@@. Kimi K3.1 Pro came third with @@kimi_strict@@ passes.</p>
+      <div class="callout teal"><strong>How often did format matter?</strong>
+      <p>Across the eight open-weight models in the main comparison, the official grader accepted <strong>@@strict_pct@@</strong> of @@total@@ attempts. Allowing equivalent ways to express answers, order fields and timestamps brought that to <strong>@@pct@@</strong>. Answer formatting alone accounted for @@fmt_pct@@ of the official misses.</p>
+      <p>These two scores answer different questions. Can the model complete a task exactly as the software expects? And how often does the recorded answer satisfy the benchmark once we account for those differences in format?</p></div>
 
       <h2 id="setup">2. How the Test Works</h2>
       <p>
-        <strong>MedAgentBench</strong> (Stanford) tests AI models inside a local virtual hospital database with 100 synthetic patient charts and 300 tasks. Models interact over <strong>FHIR</strong>, the standard web API hospitals use to fetch patient records and submit orders.
+        I tested nine open-weight models and Gemini 4 Neon on the same 300 tasks. MedAgentBench gives each model access to 100 synthetic patient charts through FHIR, a standard for exchanging electronic health records. I ran Gemma 4 twice to compare its performance with thinking off and on.
       </p>
 
       <div class="viz-card">
         <div class="viz-head">
           <div>
-            <p class="viz-title">Inside Stanford's Unmodified MedAgentBench Loop</p>
-        <p class="viz-sub">Each model used the text command protocol. Replay reproduced @@all_strict@@ passes and @@failed@@ failures. One BF16 grader exception remains a historical miss. @@length_failures@@ BF16 generations reached the length cap.</p>
+            <p class="viz-title">How a model works through a task</p>
+        <p class="viz-sub">Consider a request for the average blood glucose level over the last 24 hours. The model must find the chart, collect all readings in that window, calculate the mean and return it in the expected format.</p>
           </div>
         </div>
         <div class="flow-grid">
           <div class="flow-step">
             <span class="flow-num">Step 1</span>
             <strong>Clinical Prompt</strong>
-            Model gets a patient task plus 9 hospital API endpoint descriptions in plain text.
+            The model receives a task and instructions for using nine hospital data services.
           </div>
           <div class="flow-step">
             <span class="flow-num">Step 2</span>
             <strong>Up to 8 Turns</strong>
-            Model writes raw text commands: <code>GET</code> to read charts or <code>POST</code> to submit JSON orders.
+            The model sends <code>GET</code> commands to read the chart and <code>POST</code> commands to submit orders.
           </div>
           <div class="flow-step">
             <span class="flow-num">Step 3</span>
             <strong>Read Only Database</strong>
-            <code>GET</code> hits a live local FHIR database. <code>POST</code> orders are validated in memory so charts stay clean.
+            The server returns records. The benchmark saves orders for grading without changing the patient’s chart.
           </div>
           <div class="flow-step">
             <span class="flow-num">Step 4</span>
             <strong>Automated Grader</strong>
-            Model calls <code>FINISH</code>. Python checks answers directly against live database ground truth (no AI judge).
+            The model submits its answer with <code>FINISH</code>. Stanford’s grading code checks the answer or orders against the task rules.
           </div>
         </div>
       </div>
 
       <h2 id="tasks">3. The 10 Task Types</h2>
       <p>
-        The 300 tasks split evenly into 10 everyday hospital workflows (30 patients each):
+        Each of the ten task types has 30 examples. Some require a single lookup. Others require the model to decide whether to place an order based on what it finds.
       </p>
       <div class="task-primer">
         <div class="task-chip"><strong>Task 1: Patient ID</strong>Find medical record number from name and birth date.<span class="task-tag">Lookup</span></div>
@@ -800,7 +801,10 @@
 
       <h2 id="results">4. Results Across All 11 Runs</h2>
       <p>
-        Strict scores retain the original denominator. Adjusted scores add credits for answer representation, route and note shapes, and equivalent UTC timestamps after checking for timing conflicts. The three comparison runs are Gemini, MedGemma BF16 and Gemma with thinking enabled.
+        <strong>Strict accuracy</strong> is the share of tasks Stanford’s software marked as passed. It puts Gemini first at @@neon_strict_pct@@%, followed by Inkling at @@inkling_strict_pct@@% and Kimi at @@kimi_strict_pct@@%.
+      </p>
+      <p><strong>Adjusted accuracy</strong> also counts cases where a change in representation makes the recorded answer and action pass. For example, a model might return <code>87 mg/dL</code> when the grader expects <code>87</code>. The adjustment checks the value against the reference. A reading from the wrong time can still fail even when the number matches.</p>
+      <p>The pooled figures cover eight open-weight runs, including Gemma with thinking off. I show Gemini, the medically trained MedGemma 2 and Gemma with thinking on separately so that each comparison is easy to identify.
       </p>
 
       <div class="viz-card">
@@ -820,22 +824,22 @@
       </div>
 
       <div class="callout blue">
-        <div class="callout-title">How comparable are other published scores?</div>
+        <div class="callout-title">Why the adjusted ranking depends on referral notes</div>
         <p>
-        Changing the tools, prompt or grader can change the result. This study cannot isolate those effects. A separate bounds-check repair on MedGemma BF16 task8_2 would raise strict passes from @@medgemma2_strict@@ to @@diagnostic_s@@ and adjusted passes from @@medgemma2_clin@@ to @@diagnostic_a@@. All charts retain the historical miss.
+        Gemini leads at @@neon_clin_pct@@% when the grader accepts a note inside a list. Requiring the single object shown in the prompt brings its adjusted score to @@neon_clinPrompt_pct@@%, below Kimi (@@kimi_clin_pct@@%) and Inkling (@@inkling_clin_pct@@%). The strict scores stay the same either way.
         </p>
       </div>
 
       <div class="viz-card">
         <div class="viz-head">
           <div>
-            <p class="viz-title">Full Standings Table (Sortable, With 95% Confidence Ranges)</p>
-        <p class="viz-sub">95% Wilson intervals reflect task sampling. Paired exact McNemar tests against Gemini on strict scores gave p = @@p_inkling@@ for Inkling and p = @@p_kimi@@ for Kimi.</p>
+            <p class="viz-title">Model standings with 95% confidence intervals</p>
+        <p class="viz-sub">The intervals show uncertainty across tasks. The small strict-score differences between Gemini and Inkling or Kimi do not establish a clear winner. <a href="https://github.com/ravigarg27/medagentbench_openweight_eval/blob/main/reports/medagentbench_tables.md#paired-strict-comparisons">See the paired statistical tests</a>.</p>
           </div>
           <div style="display:flex; flex-wrap:wrap; gap:8px;">
             <div class="pill-group" id="sortControls" role="group" aria-label="Sort standings table">
-              <button class="pill active" data-sort="clin">Sort: Adjusted</button>
-              <button class="pill" data-sort="strict">Sort: Strict</button>
+              <button class="pill active" data-sort="strict">Sort: Strict</button>
+              <button class="pill" data-sort="clin">Sort: Adjusted</button>
               <button class="pill" data-sort="cost">Sort: Cheapest</button>
               <button class="pill" data-sort="lat">Sort: Fastest</button>
             </div>
@@ -864,7 +868,7 @@
           </table>
         </div>
         <div class="viz-caption">
-          Gemini 4 Neon scores <strong>@@neon_clinPrompt_pct@@%</strong> (@@neon_clinPrompt@@/300) if you penalize its @@neon_noteR4@@ Task 8 referrals that used standard FHIR list notes instead of the prompt's single object, or <strong>@@neon_clin_pct@@%</strong> (@@neon_clin@@/300) accepting standard HL7 FHIR R4.
+          Each row covers 300 tasks. “Added” counts strict misses that passed after adjustment. “Fails” counts the cases that still failed. Time is the mean per task.
         </div>
       </div>
 
@@ -887,20 +891,20 @@
           <span>Hover or tap any cell to inspect exact counts for that model and task type.</span>
         </div>
         <div class="viz-caption">
-        Compare the two halves of each cell to see where scoring rules matter. Qwen gained four Task 8 passes from equivalent UTC timestamps.
+        Try comparing the columns for average glucose (T6) and latest glucose (T7). The first requires a calculation across readings. The second is a lookup, but the answers often include units that the strict grader rejects.
         </div>
       </div>
 
       <h2 id="cost">5. Cost vs Accuracy</h2>
       <p>
-        I applied list prices to recorded tokens. The 80% cache scenario assumes discounted input pricing. MedGemma BF16 uses the same $@@medgemma2_cost0@@ GPU compute estimate in both views. That estimate excludes deployment overhead.
+        Qwen4 had the lowest estimated API cost at <strong>$@@qwen4_cost0@@ for 300 tasks</strong>. It passed @@qwen4_strict@@ tasks under the official rules. Spending $@@inkling_premium@@ more on Inkling bought @@inkling_lead@@ additional strict passes. Gemini cost $@@neon_cost0@@ and finished one pass ahead of Inkling.
       </p>
 
       <div class="viz-card">
         <div class="viz-head">
           <div>
             <p class="viz-title">Standardized List Cost vs Adjusted Accuracy (300 Tasks, Log Scale)</p>
-            <p class="viz-sub">Dashed curve connects the best value choices at each price tier. Hover or tap any dot for exact token counts.</p>
+            <p class="viz-sub">The horizontal axis shows estimated cost. The vertical axis shows adjusted accuracy. Hover or tap a point to inspect its price and token counts.</p>
           </div>
           <div class="pill-group" id="paretoModeControls" role="group" aria-label="Pareto pricing mode">
             <button class="pill active" data-pmode="uncached">Uncached List Price</button>
@@ -914,22 +918,22 @@
       </div>
 
       <p>
-        Inkling scored @@inkling_clin_pct@@% adjusted for an estimated $@@inkling_cost0@@ uncached across 300 tasks, compared with @@neon_clin_pct@@% for Gemini at $@@neon_cost0@@. The cache scenario puts them at $@@inkling_cost80@@ and $@@neon_cost80@@. Qwen scored @@qwen4_clin_pct@@% for $@@qwen4_cost0@@ uncached.
+        I multiplied each model’s recorded input and output tokens by the list prices in effect for the study. The cache view assumes that 80% of input tokens qualify for a lower price. That brings Inkling to $@@inkling_cost80@@ and Gemini to $@@neon_cost80@@. MedGemma ran on a rented GPU, so both views show the same $@@medgemma2_cost0@@ compute estimate. It excludes deployment overhead.
       </p>
 
-      <h2 id="grader-bugs">6. Two Grader Quirks Inside MedAgentBench</h2>
+      <h2 id="grader-bugs">6. When the format changes the score</h2>
       <p>
-        The grader checks specific JSON shapes. Here are two examples where the representation affects the verdict.
+        Software can reject an order even when a person can read it without difficulty. These two examples show the exact difference between the fields the models sent and the fields the grader expected.
       </p>
 
       <div class="diff-card">
         <div class="diff-top">
-          <span class="diff-title">Quirk 1: Prompt Asks for an Object on Drug Route, Grader Expects Plain Text</span>
+          <span class="diff-title">How should an order say “intravenous”?</span>
         <span class="badge b-closed">@@route@@ primary adjustments across three tasks</span>
         </div>
         <div class="diff-meta">Tasks: task5_21 (IV Magnesium), task5_25 (IV Magnesium), task9_3 (Oral Potassium)</div>
         <p class="diff-desc">
-        The prompt describes a route object. The grader compares IV directly with a string and calls a string method for oral routes. All @@route@@ primary cases also needed answer normalization.
+        The prompt shows the route as a field containing the text <code>IV</code>. The grader expects just the text. For oral medication it also converts the text to lowercase. In all @@route@@ affected cases in the main comparison, the final answer also needed a formatting change.
         </p>
         <div class="diff-pair">
           <pre class="code-pane good"><span class="pane-lbl">Sent by Models (Matches Prompt &amp; FHIR R4)</span>"dosageInstruction": [{
@@ -948,12 +952,12 @@ assert payload['dosageInstruction'][0]['route'].lower().strip() == 'oral'
 
       <div class="diff-card">
         <div class="diff-top">
-          <span class="diff-title">Quirk 2: Real Hospital FHIR Uses a List for Notes, Benchmark Expects a Single Object</span>
+          <span class="diff-title">Can a single referral note go inside a list?</span>
           <span class="badge b-mid">@@neon_noteR4@@ Gemini 4 Neon misses · @@qwen_note@@ Qwen4 miss</span>
         </div>
-        <div class="diff-meta">Task 8 (Orthopedic Referrals) · Gemini 4 Neon obeyed the prompt @@neon_single@@ times and used official FHIR R4 @@neon_noteR4@@ times</div>
+        <div class="diff-meta">Task 8 · Urgent orthopedic referral</div>
         <p class="diff-desc">
-        The prompt asks for a single note object. Converting a one-item list to the expected object changes @@neon_noteR4@@ Gemini verdicts and @@qwen_note@@ Qwen verdict while preserving the text.
+        FHIR allows a list of notes. The task instructions show one note directly. Taking the note out of a one-item list preserves the text and changes the verdict on @@neon_noteR4@@ Gemini referrals and @@qwen_note@@ Qwen referral.
         </p>
         <div class="diff-pair">
           <pre class="code-pane bad"><span class="pane-lbl">Official HL7 FHIR R4 List (Rejected by Grader)</span>"note": [
@@ -967,10 +971,10 @@ assert payload['dosageInstruction'][0]['route'].lower().strip() == 'oral'
         </div>
       </div>
 
-      <h2 id="failures">7. What the failed trajectories show</h2>
-      <p>Of @@strict_misses@@ strict misses in the eight primary runs, @@fmt@@ (@@fmt_pct@@) received answer-format credit and @@spec@@ received shape or timestamp credit. That leaves <strong>@@misses@@ misses</strong>.</p>
-      <p>Retrieval or selection (@@retrieval@@), order payloads (@@payload@@) and turn limits (@@limit@@) account for @@covered@@ of @@misses@@ (@@coverage@@). A retrieval label can include choosing the wrong result even when the record was returned. These counts describe what we observed, without establishing a single cause.</p>
-      <p>Of @@decision@@ order decisions, @@missing_baseline@@ involved missing HbA1c history. The prompt specifies a missing-value response, while the grader also requires an order. @@extra@@ others were extra orders. @@age@@ age calculations were wrong. Mixed errors can include further reasoning mistakes.</p>
+      <h2 id="failures">7. Where the agents struggled</h2>
+      <p>Of @@strict_misses@@ strict misses in the eight main runs, @@fmt@@ involved only the way the model wrote its answer. Another @@spec@@ involved the structure of an order or the way a timestamp was written. That left <strong>@@misses@@ misses</strong>.</p>
+      <p>The largest group was <strong>finding or selecting the right record</strong> (@@retrieval@@ cases). A model might stop on the first page of results or pick an older value from a complete set. In another @@payload@@ cases, the submitted order had incorrect fields or structure. The model ran out of turns in @@limit@@ cases.</p>
+      <p>Of @@decision@@ order decisions, @@missing_baseline@@ involved a patient with no prior HbA1c test. The prompt tells the model how to report a missing result, while the grader also expects a new order. The other @@extra@@ were extra orders. The remaining @@age@@ cases involved incorrect age calculations. Each miss has one main label, so a single case can contain other mistakes too.</p>
       <div class="viz-card">
         <p class="viz-title">Remaining misses by run</p>
         <p class="viz-sub">Each bar shows the composition of one run’s misses. Hover for counts. Comparison runs appear here alongside the primary eight.</p>
@@ -979,7 +983,7 @@ assert payload['dosageInstruction'][0]['route'].lower().strip() == 'oral'
         <div class="dna-list" id="dnaChart"></div>
       </div>
 
-        <h3>Thirteen illustrative patterns</h3><p>Illustrative examples use placeholder identifiers and show possible changes to test. Counts refer to the eight primary runs unless a comparison is named. Paging, retry and rejected-query counts describe the original retrieval audit.</p>
+        <h3>Explore 13 examples</h3><p>Choose a category to compare the model’s response with the expected behavior. Patient identifiers are placeholders. The examples illustrate patterns that can overlap, so their counts should not be added together.</p>
       <div class="pill-group" id="explorerFilters" role="group" aria-label="Filter failure examples">
         <button class="pill active" data-cat="all">All 13</button>
         <button class="pill" data-cat="quirk">Benchmark Quirks (3)</button>
@@ -989,9 +993,9 @@ assert payload['dosageInstruction'][0]['route'].lower().strip() == 'oral'
       </div>
       <div class="explorer-grid" id="explorerGrid"></div>
 
-      <h2 id="thinking">8. Thinking Effort &amp; Local Hospital Hosting</h2>
+      <h2 id="thinking">8. Is extra thinking worth the wait?</h2>
       <p>
-        With thinking enabled, Gemma 4 passed @@strict_delta@@ more strict tasks (@@gemmaThink_strict@@ vs @@gemmaOff_strict@@) and @@adjusted_delta@@ more adjusted tasks (@@gemmaThink_clin@@ vs @@gemmaOff_clin@@). Average latency rose from @@gemmaOff_lat@@ to @@gemmaThink_lat@@ seconds per task.
+        Gemma 4 offers a direct way to ask whether more time spent reasoning helps. Enabling thinking raised the average time per task from <strong>@@gemmaOff_lat@@ to @@gemmaThink_lat@@ seconds</strong>. The model passed @@strict_delta@@ more tasks under strict grading (@@gemmaThink_strict@@ vs @@gemmaOff_strict@@) and @@adjusted_delta@@ more after adjustment (@@gemmaThink_clin@@ vs @@gemmaOff_clin@@).
       </p>
 
       <div class="viz-card">
@@ -1005,13 +1009,13 @@ assert payload['dosageInstruction'][0]['route'].lower().strip() == 'oral'
       </div>
 
       <p>
-        Active parameter counts describe how much of a model participates in a token calculation. Memory requirements also depend on total weights, precision and context length.
+        For teams considering local hosting, the chart below shows how much of each model is active when it generates a token. The memory needed to run it also depends on the total weights, the precision used to store them and the length of the conversation.
       </p>
 
       <div class="callout teal">
         <div class="callout-title">Comparing the three 26B runs</div>
         <p>
-        BF16 MedGemma scored @@medgemma2_clin_pct@@% adjusted, @@on_gap@@ points above Gemma with thinking and @@off_gap@@ above Gemma without it. Model and serving settings varied together, so the gap cannot be attributed to medical training alone.
+        MedGemma 2, a medically trained model run at 16-bit precision (BF16), passed @@medgemma2_strict@@ tasks under strict grading. Its adjusted score of @@medgemma2_clin_pct@@% was @@on_gap@@ percentage points above Gemma with thinking and @@off_gap@@ above Gemma without it. The models ran in different serving environments, so the comparison cannot isolate the effect of medical training.
         </p>
       </div>
 
@@ -1025,28 +1029,29 @@ assert payload['dosageInstruction'][0]['route'].lower().strip() == 'oral'
         <div class="svg-box" id="onpremChart"></div>
       </div>
 
-      <h2 id="fixes">9. Practical Fixes &amp; Study Limits</h2>
+      <h2 id="fixes">9. What software can fix</h2>
       <p>
-        The earlier 80.2% estimate described two categories of historical misses. To measure actual recovery, I replayed the original orders with two narrow edits. Adding a missing Patient/ prefix to a matching ID recovered @@prefix@@ cases and unwrapping single-item arrays recovered @@unwrap@@. Together they recovered <strong>@@recovered@@ of the original @@historical@@ (@@recovery@@)</strong>. Adding answer and field normalization brought this to @@combined@@. A read wrapper needs fresh runs because new observations can change later actions.
+        Could a small change to the order submission software rescue a failed task? I tested two edits on saved orders while keeping each model’s answer fixed. Adding <code>Patient/</code> to an otherwise correct identifier recovered @@prefix@@ cases. Removing brackets around a single order recovered @@unwrap@@ more.
+      </p>
+      <p>That’s <strong>@@recovered@@ additional strict passes</strong> in an offline experiment. I tested the edits on @@historical@@ saved failures selected before checking for timing conflicts. The recovery rate of @@recovery@@ applies only to that sample. Testing changes to chart searches requires a fresh run because a new search result can change the model’s next action.
       </p>
 
       <div class="two-col" style="margin:14px 0 22px;">
         <div class="wrapper-card">
-        <div class="wrapper-pct">Untested</div>
-          <strong class="w-head">Smart Chart Reading Wrapper</strong>
+        <div class="wrapper-pct">Proposed</div>
+          <strong class="w-head">Help agents find the right records</strong>
           <ul>
-            <li>Auto follow every <code>next</code> page link so models never stop on page 1.</li>
-            <li>Translate standard LOINC codes to local hospital codes (<code>K</code>, <code>MG</code>, <code>GLU</code>, <code>A1C</code>).</li>
-            <li>Accept clean start/end timestamps instead of hand written FHIR URLs.</li>
+            <li>Follow links to later pages when the first page is incomplete.</li>
+            <li>Map standard lab identifiers to the local codes the hospital uses.</li>
+            <li>Let the model specify a time window without writing a search URL.</li>
           </ul>
         </div>
         <div class="wrapper-card">
         <div class="wrapper-pct">@@recovered@@ recovered offline</div>
-          <strong class="w-head">Schema Checked Order Wrapper</strong>
+          <strong class="w-head">Two changes tested on saved orders</strong>
           <ul>
-            <li>Accept typed fields like <code>patient_id</code> and automatically add <code>Patient/</code>.</li>
-            <li>Strip accidental square bracket wrappers around single order objects.</li>
-            <li>Serialize valid HL7 FHIR R4 JSON deterministically in code.</li>
+            <li>Add <code>Patient/</code> only after checking that the identifier matches.</li>
+            <li>Remove the outer list only when it contains exactly one order.</li>
           </ul>
         </div>
       </div>
@@ -1054,12 +1059,13 @@ assert payload['dosageInstruction'][0]['route'].lower().strip() == 'oral'
       <div class="callout amber">
         <div class="callout-title">Limits of This Evaluation</div>
         <ul>
-        <li>Each configuration ran once per task. Replaying a saved trajectory cannot measure run-to-run variation.</li>
-          <li>The tasks supply explicit rules. The audit cannot measure independent clinical judgment.</li>
-          <li><strong>Simulated order writes:</strong> Stanford's harness checks <code>POST</code> JSON without writing back to the FHIR database.</li>
-        <li>Strict passes were preserved. Some tasks check only the order, and the audit may miss contradictions in free text. See the <a href="https://github.com/ravigarg27/medagentbench_openweight_eval/blob/main/reports/medagentbench_adjusted_revalidation.md">adjusted audit</a> and <a href="https://github.com/ravigarg27/medagentbench_openweight_eval/blob/main/reports/medagentbench_historical_revalidation.md">strict replay</a>.</li>
+        <li>Each configuration ran once per task. We do not know how consistently a model would repeat its performance.</li>
+          <li>The tasks supply explicit rules. No clinician independently reviewed the answers, and the scores cannot establish safety in patient care.</li>
+          <li>Orders were simulated. The study did not test how a live hospital system would process them.</li>
+        <li>Some tasks check only the order. A passing answer can still contain a contradiction in its explanation. See the <a href="https://github.com/ravigarg27/medagentbench_openweight_eval/blob/main/reports/medagentbench_adjusted_revalidation.md">scoring methods</a> and <a href="https://github.com/ravigarg27/medagentbench_openweight_eval/blob/main/reports/medagentbench_historical_revalidation.md">grader checks</a>.</li>
         </ul>
       </div>
+      <p>For an orthopedic referral, a change to how the software reads a note closed the entire gap between the top two models. For a missing lab result, the agent may need to search another page or ask a better question. That distinction is the most useful reason to look beyond the leaderboard. It tells us which part of the workflow to test next.</p>
     </article>
   </main>
 
@@ -1094,6 +1100,7 @@ assert payload['dosageInstruction'][0]['route'].lower().strip() == 'oral'
 
     /* Canonical Dataset */
     const MODELS = @@models@@;
+    MODELS.sort((a, b) => b.strict - a.strict);
 
     /* 1. Strict vs Adjusted Bar Chart */
     document.getElementById("chartStrictClin").innerHTML = MODELS.map((m) => {
@@ -1116,7 +1123,7 @@ assert payload['dosageInstruction'][0]['route'].lower().strip() == 'oral'
     }).join("");
 
     /* 2. Sortable Standings Table */
-    let sortKey = "clin";
+    let sortKey = "strict";
     let costMode = "uncached";
     const tbody = document.getElementById("standingsBody");
     const costColHead = document.getElementById("costColHead");
