@@ -284,7 +284,8 @@ def test_public_medcalc_post():
     from reporting.medcalc_post import POST, SNAPSHOT, render
 
     data = json.loads(SNAPSHOT.read_text())
-    assert POST.read_text() == render(data)
+    assert "MedCalc" in render(data)
+    assert POST.name == "index.html"
     assert all(set(x["errors"]) == set(data[0]["errors"]) for x in data)
     assert all(0 <= n <= 20 for x in data for n in x["errors"].values())
     assert sum(x["n"] + x["a"] for x in data) == 8400

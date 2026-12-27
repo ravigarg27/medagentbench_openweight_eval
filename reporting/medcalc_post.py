@@ -59,4 +59,5 @@ if __name__ == "__main__":
         completed = [x for x in aggregate(load()) if x["n"] == 1100 and x["a"] == 100]
         render(completed)
         SNAPSHOT.write_text(json.dumps(completed, indent=2, ensure_ascii=False) + "\n")
+    POST.parent.mkdir(parents=True, exist_ok=True)
     POST.write_text(render(json.loads(SNAPSHOT.read_text())))

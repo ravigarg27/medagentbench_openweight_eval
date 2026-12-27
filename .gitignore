@@ -51,3 +51,8 @@ reports/*
 
 # Local working notes
 /docs/
+
+# Withdrawn MedCalc drafts
+/studies/medcalc-bench/
+/reports/medcalc-phase-3.html
+/reports/medcalc-phase-3-article.md

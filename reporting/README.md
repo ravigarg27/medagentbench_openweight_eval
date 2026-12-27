@@ -50,7 +50,7 @@ root. Give each new study a permanent directory under `studies/` with its own
 `index.html`, link back to the series, and add an entry to `studies/index.html`.
 Use relative links so GitHub Pages can serve the project under its repository path.
 
-Rebuild the [MedCalc-Bench article](https://ravigarg27.github.io/medagentbench_openweight_eval/studies/medcalc-bench/)
+The v1.2 MedCalc article is withdrawn pending evaluation on Verified. Rebuild it locally
 offline with `.venv/bin/python -m reporting.medcalc_post`. The public inputs are
 `medcalc_results.json`, `medcalc_errors.json`, `medcalc_post.html.in` and `studies/series.css`.
 The page uses only aggregate results. The private checkpoints are needed only

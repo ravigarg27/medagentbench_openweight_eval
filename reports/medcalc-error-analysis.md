@@ -1,6 +1,6 @@
 # Why medical calculations missed the benchmark
 
-[Read the interactive article](https://ravigarg27.github.io/medagentbench_openweight_eval/studies/medcalc-bench/) · [Aggregate evidence](../reporting/medcalc_errors.json) · [Audit code](../reporting/medcalc_errors.py)
+[Aggregate evidence](../reporting/medcalc_errors.json) · [Audit code](../reporting/medcalc_errors.py)
 
 Across 7,700 direct answers, the grader marked 1,890 wrong. In 163 cases it
 could not extract a nonempty answer. The other 1,727 returned a nonempty string
