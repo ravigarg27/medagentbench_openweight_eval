@@ -52,10 +52,10 @@ Use relative links so GitHub Pages can serve the project under its repository pa
 
 Rebuild the [MedCalc-Bench article](https://ravigarg27.github.io/medagentbench_openweight_eval/studies/medcalc-bench/)
 offline with `.venv/bin/python -m reporting.medcalc_post`. The public inputs are
-`medcalc_results.json`, `medcalc_post.html.in` and `studies/series.css`.
+`medcalc_results.json`, `medcalc_errors.json`, `medcalc_post.html.in` and `studies/series.css`.
 The page uses only aggregate results. The private checkpoints are needed only
 for the [full audit and data refresh](../docs/medcalc-phase-3.md).
 
-Before adding Inkling, finish both arms, rerun the audit and review the sample
+Before adding Inkling, finish both arms, update the roster in `medcalc_errors.py`, rerun both audits and review the sample
 size, paired tests, claims, index summary and roster validation. Then regenerate
 the snapshot with `--refresh`. Never fill a missing run with zero scores.

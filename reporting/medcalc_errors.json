@@ -1,0 +1,243 @@
+{
+  "direct": {
+    "wrong": 1727,
+    "length": 29,
+    "invalid": 163,
+    "medication_traces": 4,
+    "factor_mismatches": 8
+  },
+  "medication_models": {
+    "Gemma 4 26B": 2,
+    "MedGemma 2 BF16": 2
+  },
+  "by_model": {
+    "DeepSeek V4.1 Flash": {
+      "13": [
+        11,
+        12
+      ],
+      "48": [
+        15,
+        17
+      ],
+      "63": [
+        19,
+        20
+      ],
+      "66": [
+        19,
+        19
+      ],
+      "46": [
+        1,
+        18
+      ]
+    },
+    "Ergo 1.0": {
+      "13": [
+        0,
+        20
+      ],
+      "48": [
+        10,
+        13
+      ],
+      "63": [
+        3,
+        4
+      ],
+      "66": [
+        2,
+        10
+      ],
+      "46": [
+        0,
+        19
+      ]
+    },
+    "GLM 5.3": {
+      "13": [
+        11,
+        12
+      ],
+      "48": [
+        4,
+        5
+      ],
+      "63": [
+        13,
+        15
+      ],
+      "66": [
+        14,
+        16
+      ],
+      "46": [
+        0,
+        18
+      ]
+    },
+    "Kimi K3.1 Pro": {
+      "13": [
+        6,
+        7
+      ],
+      "48": [
+        13,
+        13
+      ],
+      "63": [
+        0,
+        2
+      ],
+      "66": [
+        0,
+        3
+      ],
+      "46": [
+        0,
+        18
+      ]
+    },
+    "Qwen4 35B A3B": {
+      "13": [
+        2,
+        3
+      ],
+      "48": [
+        0,
+        3
+      ],
+      "63": [
+        11,
+        12
+      ],
+      "66": [
+        10,
+        11
+      ],
+      "46": [
+        0,
+        19
+      ]
+    },
+    "Gemma 4 26B": {
+      "13": [
+        10,
+        13
+      ],
+      "48": [
+        16,
+        19
+      ],
+      "63": [
+        8,
+        15
+      ],
+      "66": [
+        4,
+        18
+      ],
+      "46": [
+        1,
+        20
+      ]
+    },
+    "MedGemma 2 BF16": {
+      "13": [
+        5,
+        5
+      ],
+      "48": [
+        12,
+        20
+      ],
+      "63": [
+        0,
+        2
+      ],
+      "66": [
+        0,
+        8
+      ],
+      "46": [
+        0,
+        20
+      ]
+    }
+  },
+  "checks": {
+    "13": {
+      "references": 20,
+      "agree": 20,
+      "miss": 72,
+      "invalid": 20,
+      "match": 45,
+      "near": 51
+    },
+    "48": {
+      "references": 20,
+      "agree": 20,
+      "miss": 90,
+      "invalid": 4,
+      "match": 70
+    },
+    "63": {
+      "references": 20,
+      "agree": 20,
+      "miss": 70,
+      "invalid": 1,
+      "match": 54
+    },
+    "66": {
+      "references": 20,
+      "agree": 20,
+      "miss": 85,
+      "invalid": 7,
+      "match": 49
+    },
+    "46": {
+      "references": 20,
+      "agree": 20,
+      "no_integer_range": 7,
+      "all_missed": 17,
+      "whole": 115,
+      "miss": 132,
+      "invalid": 14,
+      "match": 2,
+      "percent": 43,
+      "whole_outside": 38,
+      "nearest": 12
+    }
+  },
+  "qt": [
+    {
+      "operation": "divide",
+      "followed": true,
+      "correct": true,
+      "count": 1
+    },
+    {
+      "operation": "multiply",
+      "followed": false,
+      "correct": true,
+      "count": 1
+    },
+    {
+      "operation": "multiply",
+      "followed": true,
+      "correct": false,
+      "count": 4
+    }
+  ],
+  "models_correct": {
+    "0": 51,
+    "1": 47,
+    "2": 61,
+    "3": 72,
+    "4": 77,
+    "5": 111,
+    "6": 205,
+    "7": 476
+  }
+}

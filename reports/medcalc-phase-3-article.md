@@ -1,6 +1,26 @@
-# What happened when we offered a calculator?
+# Can you trust AI to do medical math? I tested seven models on 1,100 questions.
 
-*Phase 3 research series · MedCalc-Bench v1.2 · [Interactive article](https://ravigarg27.github.io/medagentbench_openweight_eval/studies/medcalc-bench/)*
+[Read the full interactive article](https://ravigarg27.github.io/medagentbench_openweight_eval/studies/medcalc-bench/) · [Read the error investigation](medcalc-error-analysis.md)
+
+Kimi answered 936 questions correctly, but even the highest scoring model missed
+164. On 51 questions all seven models missed. I looked beyond the scores to find
+out what went wrong.
+
+- On the eight-item PERC checklist, 70 of 90 misses counted exactly the opposite
+  side of the checklist. A match alone cannot show how the model interpreted it.
+- Across two Delta Gap variants, 103 of 155 misses matched a related formula with
+  one extra subtraction. That pattern fit 38 of DeepSeek’s 39 misses.
+- On estimated due dates, 45 of 52 incorrect dates matched adding nine months and
+  seven days instead of 280 days, with the same cycle adjustment.
+- On Framingham heart disease risk, only eight of 140 attempts passed.
+  Removing a percent sign rescued just two more.
+
+The strongest evidence came from six ECG questions that MedGemma got right
+directly. With calculator access, it missed four. In each miss it computed the
+right correction factor, then multiplied by it when the formula required division.
+The calculator did exactly what the model asked.
+
+## What happened when I offered a calculator?
 
 On 100 medical calculation questions, GLM-5.3 answered 76 correctly on its own.
 When we offered a calculator, it answered 47 correctly. The most informative number

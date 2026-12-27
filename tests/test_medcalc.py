@@ -304,3 +304,53 @@ def test_public_snapshot_matches_local_runs():
 
     completed = [x for x in aggregate(load()) if x["n"] == 1100 and x["a"] == 100]
     assert json.loads(SNAPSHOT.read_text()) == completed
+
+
+def test_alternative_calculations():
+    from reporting.medcalc_errors import date, matches, reference_and_alternative
+
+    assert reference_and_alternative(
+        48, {"age": [50], "Heart Rate or Pulse": [99], "O₂ saturation percentage": [95]}
+    ) == (1, 7)
+    electrolytes = {"Sodium": [138], "Chloride": [104], "Bicarbonate": [8]}
+    assert reference_and_alternative(63, electrolytes) == (14, -2)
+    assert reference_and_alternative(66, dict(electrolytes, Albumin=[30, "g/L"])) == (16.5, 0.5)
+    assert reference_and_alternative(
+        13, {"Last menstrual date": "5/31/2023", "cycle length": 28}
+    ) == (date("3/6/2024"), date("3/7/2024"))
+    assert not matches(48, {}, "7 criteria", 7)
+    assert not matches(63, {}, "14.01", 14)
+    assert matches(46, reference(46, "5", "4.75", "5.25"), "5%", None)
+
+
+def test_error_report_totals():
+    from reporting.medcalc_post import HERE, SNAPSHOT
+
+    audit = json.loads((HERE / "medcalc_errors.json").read_text())
+    runs = json.loads(SNAPSHOT.read_text())
+    counts = audit["models_correct"]
+    assert sum(counts.values()) == 1100
+    assert sum(int(k) * v for k, v in counts.items()) == sum(r["score"] for r in runs)
+    assert audit["direct"]["wrong"] + audit["direct"]["invalid"] == sum(
+        r["n"] - r["score"] for r in runs
+    )
+    assert sum(x["count"] for x in audit["qt"]) == 6
+    assert (
+        sum(
+            x["count"]
+            for x in audit["qt"]
+            if not x["correct"] and x["followed"] and x["operation"] == "multiply"
+        )
+        == 4
+    )
+
+
+@pytest.mark.skipif(
+    not (ROOT / "medgemma-2-26b-moe-ablation.jsonl").exists(),
+    reason="private MedCalc checkpoints unavailable",
+)
+def test_local_error_audit():
+    from reporting.medcalc_errors import analyze
+    from reporting.medcalc_post import HERE
+
+    assert analyze() == json.loads((HERE / "medcalc_errors.json").read_text())
