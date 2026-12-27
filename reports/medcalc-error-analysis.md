@@ -8,6 +8,26 @@ that failed scoring. This includes malformed values as well as incorrect numbers
 The 29 length stops overlap the misses. All seven models passed 476 questions
 and all seven missed 51. The total score alone cannot show what went wrong.
 
+## How much did the answer key change?
+
+The authors recommend [Verified v1.0.8](https://github.com/nikhilk7153/MedCalc-Bench-Verified/tree/v1.0.8)
+over v1.2. For a sensitivity check I required identical row number, calculator ID,
+note and question text. The original file contains one repeated prompt. Matching
+only on text would count it twice. Of 977 unchanged questions, 32 reference
+answers changed, including seven HEART scores and four Wells PE scores.
+
+With the original scoring code and the new references and bounds, 71 of 1,564
+previous misses passed. Of 5,275 original passes, 31 failed. Across 6,839 responses
+this raised agreement by 0.58 percentage points. Changes in either direction
+demonstrate dependence on the answer key. The newer version may still contain
+errors. The 123 changed prompts were excluded. No full Verified score is claimed.
+
+For the six ECG examples I checked both values against the notes. The Bazett and
+Fridericia equations in [Vandenberk et al.](https://pmc.ncbi.nlm.nih.gov/articles/PMC4937268/)
+require division. The [CDC table](https://www.cdc.gov/mmwr/volumes/71/rr/rr7103a1.htm)
+supports the factors used by the benchmark in the two medication examples.
+Verified names that guideline explicitly in the revised medication questions.
+
 ## Recomputing references and testing alternative answers
 
 I selected these five groups after reviewing score patterns. Each has 20 questions
@@ -80,7 +100,10 @@ descriptive. No causal rates or corrected leaderboard follow from them.
 
 ## Reproduction
 
-With the [pinned split and local checkpoints](../docs/medcalc-phase-3.md), run
+With the [pinned v1.2 split](https://huggingface.co/datasets/ncbi/MedCalc-Bench/blob/83a1a56d6b53f8d4c0e03f0ba9699becf524a595/test_data_11_18_final.csv)
+and local checkpoints, save the [Verified test CSV](https://raw.githubusercontent.com/nikhilk7153/MedCalc-Bench-Verified/801592132bfd833f049b517a4e013e00a5fc40fa/datasets/test_data.csv)
+as `data/medcalc/verified.csv`. Run `.venv/bin/python -m reporting.medcalc_verified`
+for the answer-key comparison. For the original pattern analysis, run
 `.venv/bin/python -m reporting.medcalc_errors`. This reads the same seven runs
 as the December review, excludes the superseded MedGemma run and makes no
 requests. The public checkout needs only the two aggregate JSON files to rebuild

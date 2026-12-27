@@ -15,7 +15,7 @@
 <header><div class="wrap">
 <a class="kicker" href="../">← Healthcare AI studies</a>
 <h1>Can you trust AI to do medical math? I tested seven models on 1,100 questions.</h1>
-<p class="lead">The best model missed 164 questions. On 51 questions, every model missed. I wanted to know what went wrong, so I checked the formulas, worked through the dates and replayed the arithmetic the models asked a calculator to do.</p>
+<p class="lead">The top model disagreed with the answer key on 164 questions. On 51 questions, every model disagreed. I wanted to know what went wrong, so I checked the formulas, worked through the dates and replayed the arithmetic the models asked a calculator to do.</p>
 <div class="meta"><strong>By Ravi Garg</strong> &nbsp; · &nbsp; December 26, 2026 &nbsp; · &nbsp; MedCalc-Bench v1.2</div>
 </div></header>
 <main>
@@ -44,7 +44,11 @@
 </figure>
 <p>Compare <button type="button" id="delta">Delta Gap</button> with <button type="button" id="risk">Framingham heart disease risk</button>. Kimi and MedGemma each got 18 of 20 Delta Gap questions right. On Framingham, no model got more than two.</p>
 <p>Across 7,700 direct answers, I counted 1,890 misses. In 163, the grader couldn’t extract a nonempty answer. That left <strong>1,727 answers the grader could read but marked wrong</strong>. I looked for repeated patterns in those answers.</p>
-<h2 id="patterns">2. Three patterns in the wrong answers</h2>
+<h3>What if the answer key is wrong?</h3>
+<p>I used MedCalc-Bench v1.2. The authors now <a href="https://github.com/nikhilk7153/MedCalc-Bench-Verified/tree/v1.0.8">recommend their corrected Verified release</a> and reserve earlier versions for reproducibility. I compared the saved answers against Verified v1.0.8 wherever the row, calculator, note and question matched exactly.</p>
+<p>Of 977 unchanged questions, 32 had different reference answers. Using the same grader on 6,839 model responses, <strong>71 misses became passes and 31 passes became misses</strong>. I excluded 123 changed prompts. This checks sensitivity to the answer key. A full Verified evaluation would also need new responses to changed prompts.</p>
+<aside>Throughout this article, a miss means disagreement with the v1.2 grader. The four ECG examples below have independent evidence of a model error. A mismatch alone doesn’t tell us who was wrong.</aside>
+<h2 id="patterns">2. Three patterns in the answers</h2>
 <p>I picked several difficult calculations after seeing the results. For each, I used the dataset’s structured inputs to recompute the expected answer and then tried a specific alternative. I counted a match only when the wrong answer reproduced the alternative exactly, allowing for floating-point precision.</p>
 <div class="scroll" tabindex="0" role="region" aria-label="Alternative calculations matching wrong answers">
 <table><thead><tr><th>Calculation</th><th>All misses</th><th>Matched alternative</th></tr></thead>
@@ -77,7 +81,7 @@
 <p>On a separate 100-question comparison, models could request arithmetic one operation at a time. For some runs I saved those requests. They show where an answer went wrong much more clearly than a final number can.</p>
 <h3>The right inputs, the wrong operation</h3>
 <p>Six of those questions asked for a heart-rate correction of the QT interval on an ECG using either the Bazett or Fridericia formula. All seven models answered all six correctly without a tool. With calculator access, MedGemma missed four.</p>
-<p>In each of those four misses, MedGemma supplied the correct heart rate and QT interval. It calculated the right correction factor. Then it asked the tool to <strong>multiply when the formula called for division</strong> and returned the resulting product.</p>
+<p>I checked the heart rate and QT interval against all six notes and verified the division step against <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC4937268/">Vandenberk and colleagues’ published equations</a>. In each of those four misses, MedGemma supplied the correct heart rate and QT interval. It calculated the right correction factor. Then it asked the tool to <strong>multiply when the formula called for division</strong> and returned the resulting product.</p>
 <figure>
 <label for="operation">Replay the last step with invented values</label>
 <select id="operation"><option value="multiply">Multiply by the factor</option><option value="divide">Divide by the factor</option></select>
@@ -86,7 +90,7 @@
 </figure>
 <p>On a fifth question MedGemma also requested multiplication but returned a correct answer different from the product. The sixth used division and passed. A tool log tells us what the model asked for. Checking the final answer tells us whether it used the result.</p>
 <h3>The right daily amounts, different conversion factors</h3>
-<p>I also found four saved calculations of daily morphine milligram equivalents across two questions, each answered by Gemma and MedGemma. In all four, the two daily amounts matched the benchmark inputs. All eight conversion factors differed from the benchmark table. The calculator added the products correctly, and all four answers failed.</p>
+<p>I also found four saved calculations of daily morphine milligram equivalents across two questions, each answered by Gemma and MedGemma. In all four, the two daily amounts matched the benchmark inputs. All eight conversion factors differed from the benchmark table. The calculator added the products correctly, and all four answers failed. The benchmark factors for these drugs agree with the <a href="https://www.cdc.gov/mmwr/volumes/71/rr/rr7103a1.htm">2022 CDC table</a>. The original question did not name that source. Verified now explicitly specifies it.</p>
 <p>These examples are a reason to verify which conversion table a system uses. They don’t establish which clinical convention is appropriate for any patient. The benchmark isn’t a dosing guide.</p>
 <h2 id="paired">5. Did offering a calculator help overall?</h2>
 <p>For the paired comparison I used 100 distinct notes spanning 49 calculators. Each model could request up to eight operations per question. The tool supported addition, subtraction, multiplication, division and powers. It supplied no medical formulas. The model could also answer immediately. The comparison below uses the original direct answers on those exact questions.</p>
@@ -118,12 +122,12 @@
 <p>The distinction matters. A calculator can multiply two numbers perfectly while the model chooses the wrong operation. And a benchmark can mark an answer wrong when two reasonable readings of a question lead to different dates. An overall score hides both problems.</p>
 <details><summary><strong>Study design, cost and limitations</strong></summary>
 <p>DeepSeek’s 1,100 direct answers cost about $0.05 in recorded gateway usage and Kimi’s cost $1.57. Median case times were 3.15 and 1.97 seconds respectively. The three GPU deployments used $15.94 before credits across startup, pilots, diagnostics and evaluation. The <a href="https://github.com/ravigarg27/medagentbench_openweight_eval/blob/main/reports/medcalc-phase-3.md">full tables</a> separate scopes and latency distributions.</p>
-<p>I reproduced all 100 reference answers in the five calculator groups checked above using the benchmark’s structured inputs. These checks were exploratory and selected after inspecting errors. They cannot estimate how often a given cause occurs across all 55 calculators. See the <a href="https://github.com/ravigarg27/medagentbench_openweight_eval/blob/main/reports/medcalc-error-analysis.md">error audit and reproduction notes</a>.</p>
+<p>I reproduced all 100 v1.2 reference answers in the five calculator groups checked above using the benchmark’s structured inputs. These checks were exploratory and selected after inspecting errors. They cannot estimate how often a given cause occurs across all 55 calculators. See the <a href="https://github.com/ravigarg27/medagentbench_openweight_eval/blob/main/reports/medcalc-error-analysis.md">error audit and reproduction notes</a>.</p>
 <p>These seven completed runs cover 7,700 direct answers and 700 assisted answers. Inkling 2 Small is pending and contributes no scores. Pilot responses and an earlier 167-case MedGemma run are excluded. GPU runs allowed 16,384 completion tokens per turn and gateway runs allowed 2,048. Treat the scores as results for these configurations.</p>
 <p>I resampled notes 5,000 times, keeping pairs together. The 95% intervals describe case mix, without adjustment for multiple comparisons. The separate exploratory tests use exact McNemar tests with Holm correction. A single generation per condition can’t tell us how much scores vary across repeated runs.</p>
 <p>The original 1,047-question release and MedCalc-Bench Verified differ from this dataset. Extraction rules and prompting also vary across studies. The grader can accept a matching number with an incorrect unit label. Training exposure is unknown. These results cannot establish clinical safety.</p>
 </details>
-<p><a href="https://github.com/ravigarg27/medagentbench_openweight_eval/blob/main/docs/medcalc-phase-3.md">Methods and scoring rules</a> · <a href="https://github.com/ravigarg27/medagentbench_openweight_eval/blob/main/reporting/medcalc_results.json">Aggregate data</a> · <a href="https://github.com/ncbi-nlp/MedCalc-Bench">Original benchmark</a></p>
+<p><a href="https://github.com/ravigarg27/medagentbench_openweight_eval/blob/main/src/healthcare_ai_eval/medcalc.py">Scoring code</a> · <a href="https://github.com/ravigarg27/medagentbench_openweight_eval/blob/main/reporting/medcalc_results.json">Aggregate data</a> · <a href="https://github.com/ncbi-nlp/MedCalc-Bench">Original benchmark</a></p>
 </article>
 </main>
 <footer><a href="../">All healthcare AI studies</a> &nbsp; · &nbsp; <a href="../../">Read the MedAgentBench study →</a></footer>

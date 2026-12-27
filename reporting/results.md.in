@@ -60,4 +60,4 @@ A model can report the right lab value with units and fail a grader expecting ju
 
 The treatment of referral notes matters for the adjusted ranking. Gemini scored **@@neon_clin_pct@@%** when we accepted @@neon_noteR4@@ notes supplied as lists. Requiring the single object shown in the prompt lowers its adjusted score to **@@neon_clinPrompt_pct@@%**, below Kimi and Inkling. Its strict score stays at @@neon_strict_pct@@%.
 
-[Scoring rules and sensitivity analysis](reports/medagentbench_adjusted_revalidation.md) · [Strict grader replay](reports/medagentbench_historical_revalidation.md) · [30-case audit sample](audits/medagentbench_failure_audit.csv) · [Related research](docs/medagentbench-literature-versions-and-tool-use.md)
+[Scoring rules and sensitivity analysis](reports/medagentbench_adjusted_revalidation.md) · [Strict grader replay](reports/medagentbench_historical_revalidation.md) · [30-case audit sample](audits/medagentbench_failure_audit.csv)

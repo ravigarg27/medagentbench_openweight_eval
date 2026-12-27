@@ -123,5 +123,4 @@ Published scores may use older data, MedCalc-Bench Verified, different prompts,
 other extraction rules or different tools. Even releases with 1,100 cases can
 differ. The grader follows calculator-specific rounding and stored bounds and
 does not independently verify units. Training exposure is unknown. These scores
-cannot establish clinical readiness. See the [methods](../docs/medcalc-phase-3.md)
-for pinned sources, protocol details and reproduction commands.
+cannot establish clinical readiness. See the [error audit](medcalc-error-analysis.md) for sources and reproduction commands.

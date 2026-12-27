@@ -41,7 +41,7 @@ reasoning text. The original pilot and full run are unchanged.
 We repeated the same 25 direct questions on the same Modal endpoint, keeping
 thinking enabled, concurrency 16 and the 16,384-token cap. We used Google's
 recommended temperature 1.0, top-p 0.95 and top-k 64 with seed 553. The
-[serving audit](../docs/medgemma-vllm-audit.md) documents the earlier override.
+serving audit documented the earlier override.
 Reproduce these paired counts locally with
 `python -m healthcare_ai_eval.medgemma_sampling`.
 

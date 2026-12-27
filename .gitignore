@@ -48,3 +48,6 @@ reports/*
 .DS_Store
 .vscode/
 .idea/
+
+# Local working notes
+/docs/

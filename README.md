@@ -83,7 +83,7 @@ A model can report the right lab value with units and fail a grader expecting ju
 
 The treatment of referral notes matters for the adjusted ranking. Gemini scored **96.7%** when we accepted 19 notes supplied as lists. Requiring the single object shown in the prompt lowers its adjusted score to **90.3%**, below Kimi and Inkling. Its strict score stays at 67.7%.
 
-[Scoring rules and sensitivity analysis](reports/medagentbench_adjusted_revalidation.md) · [Strict grader replay](reports/medagentbench_historical_revalidation.md) · [30-case audit sample](audits/medagentbench_failure_audit.csv) · [Related research](docs/medagentbench-literature-versions-and-tool-use.md)
+[Scoring rules and sensitivity analysis](reports/medagentbench_adjusted_revalidation.md) · [Strict grader replay](reports/medagentbench_historical_revalidation.md) · [30-case audit sample](audits/medagentbench_failure_audit.csv)
 <!-- END generated MedAgentBench results -->
 
 ## Reproduce the results

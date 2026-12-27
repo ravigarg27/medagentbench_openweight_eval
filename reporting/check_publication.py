@@ -5,7 +5,7 @@ import subprocess
 from pathlib import PurePosixPath
 
 PLACEHOLDERS = {"runs/.gitkeep", "data/.gitkeep", "data/README.md"}
-PRIVATE = {"runs", "traces", "data", ".langfuse", "external", ".venv"}
+PRIVATE = {"docs", "runs", "traces", "data", ".langfuse", "external", ".venv"}
 SUFFIXES = (".jsonl", ".sqlite", ".sqlite3", ".db", ".pem", ".key", ".tar", ".gz", ".zip")
 SECRET = re.compile(
     rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----|"

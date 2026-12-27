@@ -54,7 +54,7 @@ Rebuild the [MedCalc-Bench article](https://ravigarg27.github.io/medagentbench_o
 offline with `.venv/bin/python -m reporting.medcalc_post`. The public inputs are
 `medcalc_results.json`, `medcalc_errors.json`, `medcalc_post.html.in` and `studies/series.css`.
 The page uses only aggregate results. The private checkpoints are needed only
-for the [full audit and data refresh](../docs/medcalc-phase-3.md).
+for the [full audit and data refresh](../reports/medcalc-error-analysis.md).
 
 Before adding Inkling, finish both arms, update the roster in `medcalc_errors.py`, rerun both audits and review the sample
 size, paired tests, claims, index summary and roster validation. Then regenerate

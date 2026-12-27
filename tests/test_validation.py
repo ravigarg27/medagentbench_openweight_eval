@@ -104,6 +104,7 @@ def test_turn_accounting_and_matched_strict_grades():
     "name",
     [
         "runs/raw.md",
+        "docs/private-notes.md",
         "data/file.csv",
         ".env.local",
         "traces/a.html",

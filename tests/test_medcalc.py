@@ -354,3 +354,18 @@ def test_local_error_audit():
     from reporting.medcalc_post import HERE
 
     assert analyze() == json.loads((HERE / "medcalc_errors.json").read_text())
+
+
+def test_verified_comparison():
+    from reporting.medcalc_verified import VERIFIED, compare
+
+    if not VERIFIED.exists() or not (ROOT / "medgemma-2-26b-moe-google-full.jsonl").exists():
+        pytest.skip("Verified split and private study checkpoints required")
+    matched, changed, counts = compare()
+    assert (matched, changed) == (977, 32)
+    assert counts == {
+        (False, True): 71,
+        (True, False): 31,
+        (True, True): 5244,
+        (False, False): 1493,
+    }

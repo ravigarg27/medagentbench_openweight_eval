@@ -17,8 +17,8 @@ class PhysicianBenchRunner(BaseBenchmarkRunner):
             raise PermissionError(
                 f"Blocked PhysicianBench run for model {model_id!r}: Redivis DUA compliance "
                 "and zero-data-retention (ZDR) status are not verified. Review "
-                "docs/evaluation-concerns-and-risks.md #1 and set zdr_verified: true only "
-                "after confirming DUA terms."
+                "the applicable data-use agreement and provider retention policy. "
+                "Set zdr_verified: true only after confirming DUA terms."
             )
         raise NotImplementedError(
             "Phase 0/1: load Redivis PhysicianBench FHIR Docker image and verify reset hook."

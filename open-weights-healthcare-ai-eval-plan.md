@@ -2,7 +2,7 @@
 
 **Objective:** Independently benchmark late-2026 open-weights language models — including both generalist frontier models and compact, hospital-deployable medical models — across agentic EHR workflows and clinician-grade medical reasoning, anchored against published proprietary frontier references.
 
-> **Note:** The active model matrix and execution protocol have been finalized to **9 open-weights models** (including `Gemma 4 26B A4B` as the RQ2 base-model control and both `Muse Spark Open` and `Inkling 2 Small`), with proprietary frontier anchors cited from published sources rather than re-run. See [configs/models.yaml](configs/models.yaml), [configs/protocol.yaml](configs/protocol.yaml), and [docs/evaluation-concerns-and-risks.md](docs/evaluation-concerns-and-risks.md) for the authoritative configuration.
+> **Note:** The active model matrix and execution protocol have been finalized to **9 open-weights models** (including `Gemma 4 26B A4B` as the RQ2 base-model control and both `Muse Spark Open` and `Inkling 2 Small`), with proprietary frontier anchors cited from published sources rather than re-run. See [configs/models.yaml](configs/models.yaml) and [configs/protocol.yaml](configs/protocol.yaml) for the authoritative configuration.
 
 ---
 

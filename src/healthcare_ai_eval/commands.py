@@ -32,8 +32,6 @@ from healthcare_ai_eval.tracing import (
 
 REQUIRED_FILES = (
     "open-weights-healthcare-ai-eval-plan.md",
-    "docs/evaluation-concerns-and-risks.md",
-    "docs/harness-architecture-comparison.md",
     "README.md",
     "pyproject.toml",
     ".env.example",
@@ -48,7 +46,6 @@ REQUIRED_FILES = (
 
 REQUIRED_DIRS = (
     "configs",
-    "docs",
     "infra",
     "audits",
     "data",
