@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Does giving an AI a calculator improve its medical calculations? · Ravi Garg</title>
+<meta name="description" content="I tested seven open-weight models on MedCalc-Bench. Explore 55 medical calculators and see why a change in answer format can look like a gain in reasoning.">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Does giving an AI a calculator improve its medical calculations?">
+<meta property="og:description" content="Seven models, 1,100 medical questions each and one surprising effect of offering a calculator.">
+<link rel="canonical" href="https://ravigarg27.github.io/medagentbench_openweight_eval/studies/medcalc-bench/">
+<link rel="stylesheet" href="../series.css">
+</head>
+<body>
+<header><div class="wrap">
+<a class="kicker" href="../">← Healthcare AI studies</a>
+<h1>Does giving an AI a calculator improve its medical calculations?</h1>
+<p class="lead">I gave GLM 5.3 the same 100 medical questions twice. It got 76 right on its own and 47 right when I offered a calculator. The clue to that 29-point drop was in the answers the grader couldn’t read.</p>
+<div class="meta"><strong>By Ravi Garg</strong> &nbsp; · &nbsp; December 26, 2026 &nbsp; · &nbsp; MedCalc-Bench v1.2 &nbsp; · &nbsp; 7 models</div>
+</div></header>
+<main>
+<nav aria-label="Article sections">
+<span class="kicker">Contents</span>
+<a href="#experiment">1. The experiment</a>
+<a href="#results">2. Direct scores</a>
+<a href="#paired">3. The calculator test</a>
+<a href="#format">4. The format effect</a>
+<a href="#cost">5. Cost and latency</a>
+<a href="#limits">6. What to measure</a>
+<a href="../">All studies →</a>
+</nav>
+<article>
+<h2 id="experiment">1. What work does a calculator actually do?</h2>
+<p>Suppose a note gives a patient’s weight as 72 kg and height as 1.8 m. The question asks for body mass index. To get 22.2 kg/m², a model has to pick the right numbers, recall the formula, square the height and divide the weight by that result.</p>
+<p>In my calculator experiment the model could ask for 1.8 raised to the power of 2, get back 3.24 and then request 72 divided by 3.24. It still had to decide what to ask. The calculator knew nothing about BMI or the patient.</p>
+<p>That example is illustrative. For the study I used the public <a href="https://huggingface.co/datasets/ncbi/MedCalc-Bench/blob/83a1a56d6b53f8d4c0e03f0ba9699becf524a595/README.md">MedCalc-Bench test set</a> from Khandekar and colleagues. Each model saw a note and question in a fresh conversation. It received no worked example, formula or list of extracted values.</p>
+<h2 id="results">2. Who got the most questions right?</h2>
+<p>Kimi K3.1 Pro answered 936 of 1,100 questions correctly (85.1%). DeepSeek V4.1 Flash followed with 899 (81.7%). That gap of 37 questions says little about which model to use for a particular calculation.</p>
+<figure>
+<label for="calc">Explore direct answers by calculator</label>
+<select id="calc"><option value="">All 55 calculators</option></select>
+<div id="bars" aria-live="polite"></div>
+<figcaption id="scale">Correct responses. Each calculator contributes 20 questions.</figcaption>
+</figure>
+<p>Try <button type="button" id="delta">Delta Gap</button>. DeepSeek missed all 20 questions. Kimi and MedGemma each got 18 right. Now try <button type="button" id="risk">Framingham heart disease risk</button>. Even the strongest runs got just two right. I’d start an audit there by checking the formula version and the units the grader expects.</p>
+<h2 id="paired">3. What changed on the same 100 questions?</h2>
+<p>I chose 100 distinct notes spanning 49 calculators and asked the same questions again, this time allowing up to eight arithmetic requests. The model could also answer immediately. The comparison below uses the original direct answers on those exact questions.</p>
+<div class="scroll" tabindex="0" role="region" aria-label="Matched outcomes by model">
+<table><thead><tr><th>Model</th><th>Direct</th><th>Offered</th><th>Used tool</th><th>Change, points (95% interval)</th></tr></thead>
+<tbody>__PAIRS__</tbody></table></div>
+<p class="hint">Direct and offered columns count correct answers out of 100. Tool use counts questions with at least one successful calculation followed by another model call.</p>
+<figure>
+<label for="model">Inspect gains and losses</label>
+<select id="model"></select>
+<div id="match" aria-live="polite"></div>
+<figcaption>Gains are questions that changed from wrong to right. Losses went the other way.</figcaption>
+</figure>
+<p>GLM gained six answers but lost 35. On 27 of those losses, a previously correct answer became empty or invalid. In total, 24 of GLM’s 30 invalid replies came before it completed any arithmetic. None of the 30 hit the token limit. The older logs don’t tell us which of those replies were malformed tool requests.</p>
+<p>Ergo got seven fewer answers right even though it never completed a calculation. Just adding a new way to respond can change what a model does. Comparing the questions where a model chose to use the tool with the rest would also mix in differences in question difficulty.</p>
+<aside>Only GLM’s decline met the 0.05 threshold after adjusting for seven paired tests. Kimi gained two points, with a 95% interval from −3 to +7. That result leaves room for a small benefit or a small loss.</aside>
+<h2 id="format">4. A code block changed the conclusion</h2>
+<p>I asked for an answer like <code>{"answer":"22.2"}</code>. When a model surrounded that JSON with a Markdown code block, the strict parser rejected it. I replayed the saved GPU responses after removing only that outer wrapper. The numbers inside stayed exactly the same.</p>
+<figure>
+<label for="parser">Score the same 100 MedGemma questions</label>
+<select id="parser"><option value="strict">Strict JSON</option><option value="clean">Remove outer Markdown fences</option></select>
+<div id="replay" aria-live="polite"></div>
+<figcaption>Each bar shows correct answers out of 100. Switching the parser reuses saved model responses.</figcaption>
+</figure>
+<p>MedGemma appeared to gain 37 points with strict JSON. After removing the fences it lost six. Gemma 4 went from an apparent 34-point gain to a two-point loss. On all 1,100 direct questions the two models even switch places, from 269 versus 200 in Gemma’s favor to 747 versus 706 in MedGemma’s favor.</p>
+<p>The main results use fence removal for the three GPU runs. Qwen had no fences. The four gateway runs used strict extraction, and I couldn’t recover all their raw replies. The <a href="https://github.com/ravigarg27/medagentbench_openweight_eval/blob/main/reports/medcalc-phase-3-review.md">quality review</a> shows the strict comparison across all seven models.</p>
+<h2 id="cost">5. What did the runs cost?</h2>
+<p>DeepSeek’s direct run cost about $0.05 in recorded gateway usage. Kimi’s cost $1.57 for the same 1,100 questions. The median case took 3.15 seconds for DeepSeek and 1.97 seconds for Kimi. These are discounted account rates and wall times under concurrent load.</p>
+<p>I ran Qwen, Gemma and MedGemma on rented GPUs. Together they used $15.94 of compute before credits, including startup, pilots, diagnostics and interrupted attempts. Comparing that total directly with a single gateway run would mix different scopes. The <a href="https://github.com/ravigarg27/medagentbench_openweight_eval/blob/main/reports/medcalc-phase-3.md">full tables</a> separate the costs and report median and 95th percentile latency.</p>
+<h2 id="limits">6. What I’d measure before adding a tool</h2>
+<p>I’d record whether the model requested an operation, whether the request succeeded and whether the final answer could be read. Then I’d compare the same cases with and without the tool. Otherwise a new response format can look like a breakthrough in arithmetic, or a collapse.</p>
+<p>These seven completed runs cover 7,700 direct answers and 700 assisted answers. Inkling 2 Small is pending and contributes no scores. Pilot responses and an earlier 167-case MedGemma run are excluded. GPU runs allowed 16,384 completion tokens per turn and gateway runs allowed 2,048. Treat the scores as results for these configurations.</p>
+<p>I resampled notes 5,000 times, keeping pairs together. The 95% intervals describe case mix, without adjustment for multiple comparisons. The separate exploratory tests use exact McNemar tests with Holm correction. A single generation per condition can’t tell us how much scores vary across repeated runs.</p>
+<p>The original 1,047-question release and MedCalc-Bench Verified differ from this dataset. Extraction rules and prompting also vary across studies. The grader can accept a matching number with an incorrect unit label. Training exposure is unknown. These results cannot establish clinical safety.</p>
+<p><a href="https://github.com/ravigarg27/medagentbench_openweight_eval/blob/main/docs/medcalc-phase-3.md">Methods and scoring rules</a> · <a href="https://github.com/ravigarg27/medagentbench_openweight_eval/blob/main/reporting/medcalc_results.json">Aggregate data</a> · <a href="https://github.com/ncbi-nlp/MedCalc-Bench">Original benchmark</a></p>
+</article>
+</main>
+<footer><a href="../">All healthcare AI studies</a> &nbsp; · &nbsp; <a href="../../">Read the MedAgentBench study →</a></footer>
+<script>
+const data=__RESULTS__;
+const el=id=>document.getElementById(id);
+function bar(name,n,total,color='var(--teal)'){
+ const row=document.createElement('div');
+ row.className='bar';
+ const label=document.createElement('span'),track=document.createElement('span'),fill=document.createElement('span'),score=document.createElement('b');
+ label.textContent=name;
+ track.className='track';fill.className='fill';
+ fill.style.width=100*n/total+'%';fill.style.background=color;
+ track.append(fill);
+ score.textContent=total===100? n+'/100' : total===20? n+'/20' : (100*n/total).toFixed(1)+'%';
+ row.append(label,track,score);
+ return row;
+}
+function draw(){
+ const key=el('calc').value,total=key?20:1100;
+ const scores=data.map(x=>[x.name,key?20-x.errors[key]:x.score]).sort((a,b)=>b[1]-a[1]);
+ el('bars').replaceChildren(...scores.map(([name,n])=>bar(name,n,total)));
+ el('scale').textContent=key?'Correct out of 20. One question moves the score by five percentage points.':'Share correct across 1,100 questions per model. Bars start at zero.';
+}
+function compare(){
+ const x=data.find(x=>x.name===el('model').value);
+ const detail=document.createElement('p');
+ detail.textContent=x.gained+' gains and '+x.lost+' losses. Of the lost answers, '+x.invalid_loss+' became invalid. '+(x.used?'The model got '+x.used_correct+' of the '+x.used+' tool-use cases right.':'The model completed no calculator operations.');
+ el('match').replaceChildren(bar('Direct',x.before,100),bar('Calculator offered',x.after,100,'var(--blue)'),detail);
+}
+function replay(){
+ const x=data.find(x=>x.name==='MedGemma 2 BF16');
+ const [d,a]=el('parser').value==='strict'?x.strict:[x.before,x.after];
+ const detail=document.createElement('strong');
+ detail.textContent='Change with calculator access '+(a>d?'+':'')+(a-d)+' percentage points';
+ el('replay').replaceChildren(bar('Direct',d,100),bar('Calculator offered',a,100,'var(--blue)'),detail);
+}
+Object.keys(data[0].errors).sort().forEach(k=>el('calc').add(new Option(k,k)));
+data.forEach(x=>el('model').add(new Option(x.name,x.name,false,x.name==='GLM 5.3')));
+for(const [id,key] of [['delta','Delta Gap'],['risk','Framingham Risk Score for Hard Coronary Heart Disease']]){
+ el(id).onclick=()=>{el('calc').value=key;draw();el('calc').focus();};
+}
+el('calc').onchange=draw;el('model').onchange=compare;el('parser').onchange=replay;
+draw();compare();replay();
+</script>
+</body></html>

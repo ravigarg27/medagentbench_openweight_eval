@@ -41,3 +41,21 @@ Stage the intended files and run these commands from the repository root.
 The first command reads the Git index. It flags private directories, common credential patterns, raw export formats and selected record markers without printing matched contents. Python fixtures contain synthetic cases, so record pattern checks exclude Python source. Review staged changes manually as well. GitHub Actions repeats these checks after a push and on pull requests. A failed workflow cannot retract a push or prevent a separate Pages deployment.
 
 Public tests compare Wilson intervals and two-sided exact McNemar tests with SciPy. The three paired comparisons are exploratory and unadjusted for multiple testing. Intervals describe individual task proportions and do not measure variation across repeated generations. When the private baseline is present, tests also match strict grades by task and reconcile per-turn tokens and latency with all 11 published runs. Private tests skip on GitHub.
+
+## Healthcare AI studies
+
+The [series index](https://ravigarg27.github.io/medagentbench_openweight_eval/studies/)
+lists posts newest first. Keep the original MedAgentBench page at the repository
+root. Give each new study a permanent directory under `studies/` with its own
+`index.html`, link back to the series, and add an entry to `studies/index.html`.
+Use relative links so GitHub Pages can serve the project under its repository path.
+
+Rebuild the [MedCalc-Bench article](https://ravigarg27.github.io/medagentbench_openweight_eval/studies/medcalc-bench/)
+offline with `.venv/bin/python -m reporting.medcalc_post`. The public inputs are
+`medcalc_results.json`, `medcalc_post.html.in` and `studies/series.css`.
+The page uses only aggregate results. The private checkpoints are needed only
+for the [full audit and data refresh](../docs/medcalc-phase-3.md).
+
+Before adding Inkling, finish both arms, rerun the audit and review the sample
+size, paired tests, claims, index summary and roster validation. Then regenerate
+the snapshot with `--refresh`. Never fill a missing run with zero scores.
