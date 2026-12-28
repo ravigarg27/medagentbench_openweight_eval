@@ -273,7 +273,11 @@ def _extract_gemini_response_text_and_usage(
         raise ValueError(
             f"Gemini batch response missing candidates (keys={list(resp_obj.keys())})"
         )
-    content = (candidates[0] or {}).get("content") or {}
+    if len(candidates) != 1 or not isinstance(candidates[0], Mapping):
+        raise ValueError("Expected exactly one Gemini candidate.")
+    if candidates[0].get("finishReason") != "STOP":
+        raise ValueError("Missing or abnormal Gemini finish reason.")
+    content = candidates[0].get("content") or {}
     parts = content.get("parts") or []
     text_parts: list[str] = []
     for part in parts:
@@ -883,6 +887,14 @@ class HealthBenchGrader(BaseGrader):
                 resp = item.get("response") or {}
                 if is_google_item:
                     try:
+                        expected_model = self.judge_model.removeprefix("models/").removeprefix(
+                            "google/"
+                        )
+                        if (
+                            not isinstance(resp, Mapping)
+                            or resp.get("modelVersion") != expected_model
+                        ):
+                            raise ValueError("Missing or unexpected Gemini judge model.")
                         text, usage = _extract_gemini_response_text_and_usage(resp)
                         verdicts_by_custom_id[custom_id] = parse_judge_json(text)
                         usage_by_custom_id[custom_id] = usage
@@ -1162,7 +1174,8 @@ def submit_google_batch(
             batch_resp = _httpx_post_with_retry(
                 client,
                 f"{GEMINI_API_ROOT}/v1beta/models/{clean_model}:batchGenerateContent",
-                max_retries=max_retries,
+                # A lost response may hide a successfully created, billable job.
+                max_retries=0,
                 initial_backoff_seconds=initial_backoff_seconds,
                 headers={
                     "x-goog-api-key": api_key,
@@ -1176,7 +1189,10 @@ def submit_google_batch(
                 },
             )
             batch_data = batch_resp.json()
-        except Exception:
+        except httpx.HTTPStatusError as exc:
+            # Retain the input on ambiguous server errors for reconciliation.
+            if not 400 <= exc.response.status_code < 500:
+                raise
             try:
                 client.delete(
                     f"{GEMINI_API_ROOT}/v1beta/{file_name}",

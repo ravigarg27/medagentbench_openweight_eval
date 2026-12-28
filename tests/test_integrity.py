@@ -280,3 +280,48 @@ def test_transient_error_breaks_fatal_streak(dataset, tmp_path):
     )
     assert len(results) == 3
     assert all(record.error for record in results)
+
+
+@pytest.mark.parametrize("version,finish", [
+    ("other", "STOP"), (None, "STOP"), ("gemini-4-hydrogen", "MAX_TOKENS"),
+    ("gemini-4-hydrogen", None),
+])
+def test_google_batch_requires_judge_and_normal_stop(dataset, answer, tmp_path, version, finish):
+    grader = HealthBenchGrader(dataset_path=dataset, judge_backend="google")
+    batch = tmp_path / "batch.jsonl"
+    _, manifest = grader.prepare_batch([answer], batch)
+    output = tmp_path / "result.jsonl"
+    grades = tmp_path / "grades.jsonl"
+    grades.write_text("original")
+    candidate = {"finishReason": finish,
+                 "content": {"parts": [{"text": '{"criteria_met":true}'}]}}
+    output.write_text(json.dumps({
+        "key": json.loads(batch.read_text())["key"],
+        "response": {"modelVersion": version, "candidates": [candidate]},
+    }))
+    results, errors = grader.parse_batch_output([answer], output, manifest, output_path=grades)
+    assert errors and not results
+    assert grades.read_text() == "original"
+
+
+def test_google_batch_ambiguous_submission_is_not_repeated(tmp_path, monkeypatch):
+    import httpx
+
+    from healthcare_ai_eval.graders.healthbench import submit_google_batch
+
+    monkeypatch.setenv("GEMINI_API_KEY", "dummy")
+    batch = tmp_path / "batch.jsonl"
+    batch.write_text("{}")
+    request = httpx.Request("POST", "https://example.org")
+    client = Mock()
+    client.post.side_effect = [
+        httpx.Response(200, headers={"x-goog-upload-url": "https://example.org"}, request=request),
+        httpx.Response(200, json={"file": {"name": "files/example"}}, request=request),
+        httpx.ReadTimeout("lost receipt"),
+    ]
+    from contextlib import nullcontext
+    monkeypatch.setattr(httpx, "Client", lambda **kwargs: nullcontext(client))
+    with pytest.raises(httpx.ReadTimeout):
+        submit_google_batch(batch, initial_backoff_seconds=0)
+    assert client.post.call_count == 3
+    client.delete.assert_not_called()

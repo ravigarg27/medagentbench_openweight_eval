@@ -485,8 +485,10 @@ class TestHealthBenchGraderAndConcurrency(unittest.TestCase):
                         {
                             "key": req["key"],
                             "response": {
+                                "modelVersion": "gemini-4-hydrogen",
                                 "candidates": [
                                     {
+                                        "finishReason": "STOP",
                                         "content": {
                                             "parts": [
                                                 {"thought": True, "text": "internal thought..."},
